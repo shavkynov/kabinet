@@ -36,19 +36,25 @@ fn real_dicts_check_ru_en_custom_yo_and_60k_benchmark() {
         "ПРИВЕТ МОСКВА".to_string(),
     ];
     let issues = svc.check_paragraphs(&ru, "ru", &custom, &cancel, &|_, _| {}).unwrap();
-    let bad: Vec<&str> = issues.iter().filter_map(|x| x["text"].as_str()).collect();
+    assert!(
+        issues.iter().any(|x| x["ruleId"] == serde_json::json!("OFFLINE_RU_COMMA_BEFORE") && x["text"] == serde_json::json!("сказал что")),
+        "ожидалось правило запятой перед «что»: {:?}",
+        issues
+    );
+    let spelling: Vec<&serde_json::Value> = issues.iter().filter(|x| x["kind"] == serde_json::json!("spelling")).collect();
+    let bad: Vec<&str> = spelling.iter().filter_map(|x| x["text"].as_str()).collect();
     assert_eq!(
         bad,
         vec!["Првиет", "сегдня", "карандш", "ошибкка", "челвек", "закрытта"],
         "неожиданные замечания в русском тексте: {:?}",
         bad
     );
-    assert_eq!(issues[0]["replacements"][0], serde_json::json!("Привет"));
-    assert_eq!(issues[1]["replacements"][0], serde_json::json!("сегодня"));
-    assert_eq!(issues[2]["replacements"][0], serde_json::json!("карандаш"));
-    assert_eq!(issues[3]["replacements"][0], serde_json::json!("ошибка"));
-    assert_eq!(issues[4]["replacements"][0], serde_json::json!("человек"));
-    assert_eq!(issues[5]["replacements"][0], serde_json::json!("закрыта"));
+    assert_eq!(spelling[0]["replacements"][0], serde_json::json!("Привет"));
+    assert_eq!(spelling[1]["replacements"][0], serde_json::json!("сегодня"));
+    assert_eq!(spelling[2]["replacements"][0], serde_json::json!("карандаш"));
+    assert_eq!(spelling[3]["replacements"][0], serde_json::json!("ошибка"));
+    assert_eq!(spelling[4]["replacements"][0], serde_json::json!("человек"));
+    assert_eq!(spelling[5]["replacements"][0], serde_json::json!("закрыта"));
 
     // 2. Английский текст и автоопределение.
     let en = vec!["Hello, don't stop now, this is a helo typo.".to_string()];

@@ -11,6 +11,10 @@ function initEditor2() {
       AlignParagraph,
       KabinetRule,
       NameLinks,
+      SpellSkip,
+      TypeAnim.configure({ isEnabled: () => settings.typeAnim }),
+      HiddenMarks.configure({ getOptions: () => ({ on: settings.marks, spaces: settings.marksSpaces }) }),
+      Typography.configure({ getOptions: () => ({ enabled: settings.typo, quotes: true, dashes: true, nbsp: settings.typoNbsp, autoCap: settings.autoCap, lang: LANG }) }),
       Markdown.configure({ html: false, tightLists: true, breaks: false, transformPastedText: true }),
     ],
     content: '',
@@ -24,9 +28,12 @@ function initEditor2() {
     },
     onTransaction: ({ transaction: tr }) => {
       if (!tr || !tr.docChanged || p2.loading || !p2.id) return;
-      const nonTyped = !!(tr.getMeta('paste') || tr.getMeta('uiEvent') === 'paste' || tr.getMeta('uiEvent') === 'drop' || tr.getMeta('history$') || tr.getMeta('kabinetNonTyped'));
-      if (nonTyped) return;
-      const delta = countDocWords(tr.doc) - countDocWords(tr.before);
+      const forcedNonTyped = typeof window !== 'undefined' && (window.__kabinetNonTypedUntil || 0) > Date.now();
+      const isHistory = !!tr.getMeta('history$');
+      const isNonTyped = !!(forcedNonTyped || tr.getMeta('paste') || tr.getMeta('uiEvent') === 'paste' || tr.getMeta('uiEvent') === 'drop' || tr.getMeta('kabinetNonTyped'));
+      const before = countDocWords(tr.before);
+      const after = countDocWords(tr.doc);
+      const delta = after - before;
       let inserted = false;
       for (const step of tr.steps || []) {
         if (step.slice && step.slice.content && step.slice.content.size > 0) {
@@ -34,7 +41,10 @@ function initEditor2() {
           break;
         }
       }
-      if (typeof onManualEditorInput === 'function') onManualEditorInput({ delta, inserted, fromPane2: true });
+      const docKey = `${project ? project.name : ''}:${p2.id}`;
+      if (typeof onManualEditorInput === 'function') {
+        onManualEditorInput({ docKey, before, after, delta, inserted, isNonTyped, isHistory, fromPane2: true });
+      }
     },
   });
   editor2.view.dom.addEventListener('keydown', (e) => playKeySound(e, true));

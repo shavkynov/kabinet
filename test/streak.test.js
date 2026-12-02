@@ -13,6 +13,9 @@ const {
   recordTypedWords,
   setDailyGoal,
   toggleRestDay,
+  createWordTracker,
+  trackDocDelta,
+  renameTrackedProject,
 } = require('../src/streak');
 
 const local = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min, 0, 0);
@@ -149,5 +152,62 @@ describe('выходные дни и защита от накрутки задн
     st = recordTypedWords(st, 1000, farFuture).state;
     const cutoff = addDays('2026-11-27', -400);
     assert.ok(Object.keys(st.days).every((iso) => iso >= cutoff));
+  });
+});
+
+describe('потолочный учёт слов по документу (high-water mark)', () => {
+  it('не накручивает счётчик при удалении, правке опечаток и переписывании фраз', () => {
+    const tr = createWordTracker();
+    const day = '2026-12-01';
+    const doc = 'Книга:ch-1';
+    let total = 0;
+
+    // Начальный текст 100 слов -> написали +10 слов, затем стёрли 4 и переписали ещё 4 (итого +10, а не +14)
+    total += trackDocDelta(tr, day, doc, 100, 110);
+    total += trackDocDelta(tr, day, doc, 110, 106); // удаление
+    total += trackDocDelta(tr, day, doc, 106, 110); // повторный набор до старого пика
+    assert.equal(total, 10);
+
+    // Дописали ещё 5 слов сверх пика
+    total += trackDocDelta(tr, day, doc, 110, 115);
+    assert.equal(total, 15);
+  });
+
+  it('исключает вставку (paste), но корректно восстанавливает потолок при её отмене (Undo)', () => {
+    const tr = createWordTracker();
+    const day = '2026-12-01';
+    const doc = 'Книга:ch-1';
+    let total = 0;
+
+    total += trackDocDelta(tr, day, doc, 0, 50);
+    // Вставка 500 слов — не должна засчитываться
+    total += trackDocDelta(tr, day, doc, 50, 550, { isNonTyped: true });
+    // Печать ещё 10 слов после вставки даёт +10
+    total += trackDocDelta(tr, day, doc, 550, 560);
+    assert.equal(total, 60);
+
+    // Отмена (Undo) вставки 500 слов: следующий добор от 60 -> 65 снова считается
+    total += trackDocDelta(tr, day, doc, 560, 60, { isHistory: true });
+    total += trackDocDelta(tr, day, doc, 60, 65);
+    assert.equal(total, 65);
+  });
+
+  it('не вводит «долг» при вырезании и переклейке (Cut + Paste) и переносит ключ при переименовании проекта', () => {
+    const tr = createWordTracker();
+    const day = '2026-12-01';
+    let total = 0;
+
+    total += trackDocDelta(tr, day, 'Старое:ch-1', 0, 100);
+    // Вырезали 30 слов, затем вставили обратно в том же документе
+    total += trackDocDelta(tr, day, 'Старое:ch-1', 100, 70);
+    total += trackDocDelta(tr, day, 'Старое:ch-1', 70, 100, { isNonTyped: true });
+    renameTrackedProject(tr, 'Старое', 'Новое');
+    // Продолжили печатать +5 слов -> сразу +5
+    total += trackDocDelta(tr, day, 'Новое:ch-1', 100, 105);
+    assert.equal(total, 105);
+
+    // В новый писательский день планка сбрасывается от текущего объёма
+    const nextDayCredit = trackDocDelta(tr, '2026-12-02', 'Новое:ch-1', 105, 112);
+    assert.equal(nextDayCredit, 7);
   });
 });

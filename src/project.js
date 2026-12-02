@@ -854,7 +854,9 @@ function addImage(dir, srcPath) {
 function readImage(dir, file) {
   if (typeof file !== 'string' || !IMAGE_RE.test(file)) throw new Error('Неверное имя картинки.');
   const ext = path.extname(file).slice(1);
-  const buf = fs.readFileSync(path.join(dir, IMAGE_DIR, file));
+  const primary = path.join(dir, IMAGE_DIR, file);
+  const fallback = path.join(dir, 'Изображения', file);
+  const buf = fs.readFileSync(fs.existsSync(primary) ? primary : fallback);
   return `data:${IMAGE_MIME[ext]};base64,${buf.toString('base64')}`;
 }
 

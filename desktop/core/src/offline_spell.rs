@@ -763,7 +763,16 @@ fn is_allowed_repeat(lower: &str) -> bool {
     )
 }
 
-fn push_unpaired(out: &mut Vec<Value>, para: usize, offset: usize, text: &str, short: &str, message: &str) {
+fn push_punct_issue(
+    out: &mut Vec<Value>,
+    para: usize,
+    offset: usize,
+    text: &str,
+    short: &str,
+    message: &str,
+    rule_id: &str,
+    replacements: Vec<String>,
+) {
     out.push(json!({
         "para": para,
         "offset": offset,
@@ -771,10 +780,14 @@ fn push_unpaired(out: &mut Vec<Value>, para: usize, offset: usize, text: &str, s
         "text": text,
         "message": message,
         "short": short,
-        "ruleId": "OFFLINE_UNPAIRED_PUNCT",
+        "ruleId": rule_id,
         "kind": "punctuation",
-        "replacements": [],
+        "replacements": replacements,
     }));
+}
+
+fn push_unpaired(out: &mut Vec<Value>, para: usize, offset: usize, text: &str, short: &str, message: &str) {
+    push_punct_issue(out, para, offset, text, short, message, "OFFLINE_UNPAIRED_PUNCT", Vec::new());
 }
 
 fn check_paragraph_punctuation(
@@ -785,9 +798,14 @@ fn check_paragraph_punctuation(
     out: &mut Vec<Value>,
 ) {
     let mut paren_stack: Vec<usize> = Vec::new();
+    let mut bracket_stack: Vec<usize> = Vec::new();
     let mut g_stack: Vec<usize> = Vec::new();
     let mut nested_stack: Vec<usize> = Vec::new();
-    let check_nested = lang != "en" && para.contains('„');
+    let mut en_curly_stack: Vec<usize> = Vec::new();
+    let use_en_curly = lang == "en"
+        || (!para.contains('„') && para.contains('”'))
+        || (lang == "auto" && !para.chars().any(is_cyrillic) && !para.contains('„'));
+    let check_ru_nested = !use_en_curly && lang != "en";
     let mut u16_pos = 0usize;
     let mut prev_ch: Option<char> = None;
     let lead_g_byte = open_guillemet
@@ -816,6 +834,12 @@ fn check_paragraph_punctuation(
                     push_unpaired(out, para_idx, u16_pos, ")", "Непарная скобка", "Лишняя закрывающая скобка.");
                 }
             }
+            '[' => bracket_stack.push(u16_pos),
+            ']' => {
+                if bracket_stack.pop().is_none() {
+                    push_unpaired(out, para_idx, u16_pos, "]", "Непарная скобка", "Лишняя закрывающая квадратная скобка.");
+                }
+            }
             '«' => {
                 if Some(byte_i) != lead_g_byte {
                     g_stack.push(u16_pos);
@@ -826,9 +850,17 @@ fn check_paragraph_punctuation(
                     push_unpaired(out, para_idx, u16_pos, "»", "Непарная кавычка", "Лишняя закрывающая кавычка.");
                 }
             }
-            '„' if check_nested => nested_stack.push(u16_pos),
-            '“' if check_nested => {
-                let _ = nested_stack.pop();
+            '„' if check_ru_nested => nested_stack.push(u16_pos),
+            '“' if check_ru_nested => {
+                if nested_stack.pop().is_none() {
+                    push_unpaired(out, para_idx, u16_pos, "“", "Непарная кавычка", "Лишняя закрывающая кавычка.");
+                }
+            }
+            '“' if use_en_curly => en_curly_stack.push(u16_pos),
+            '”' if use_en_curly => {
+                if en_curly_stack.pop().is_none() {
+                    push_unpaired(out, para_idx, u16_pos, "”", "Непарная кавычка", "Лишняя закрывающая кавычка.");
+                }
             }
             _ => {}
         }
@@ -840,8 +872,14 @@ fn check_paragraph_punctuation(
     for pos in paren_stack {
         push_unpaired(out, para_idx, pos, "(", "Непарная скобка", "Незакрытая скобка.");
     }
+    for pos in bracket_stack {
+        push_unpaired(out, para_idx, pos, "[", "Непарная скобка", "Незакрытая квадратная скобка.");
+    }
     for pos in nested_stack {
         push_unpaired(out, para_idx, pos, "„", "Непарная кавычка", "Незакрытая кавычка.");
+    }
+    for pos in en_curly_stack {
+        push_unpaired(out, para_idx, pos, "“", "Непарная кавычка", "Незакрытая кавычка.");
     }
 
     if g_stack.len() >= 2 {
@@ -852,6 +890,278 @@ fn check_paragraph_punctuation(
     if let Some(last_pos) = g_stack.pop() {
         if let Some((old_p, old_pos)) = open_guillemet.replace((para_idx, last_pos)) {
             push_unpaired(out, old_p, old_pos, "«", "Непарная кавычка", "Незакрытая кавычка.");
+        }
+    }
+}
+
+fn is_horiz_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\u{00a0}' | '\u{202f}')
+}
+
+fn is_open_wrap(c: char) -> bool {
+    matches!(c, '(' | '[' | '«' | '„' | '“' | '"' | '\'')
+}
+
+fn is_close_wrap(c: char) -> bool {
+    matches!(c, ')' | ']' | '»' | '”' | '"' | '\'')
+}
+
+fn check_paragraph_spacing_and_double_punct(para_idx: usize, para: &str, out: &mut Vec<Value>) {
+    let chars: Vec<(usize, usize, char)> = {
+        let mut v = Vec::new();
+        let mut u16 = 0usize;
+        for (byte_i, c) in para.char_indices() {
+            v.push((byte_i, u16, c));
+            u16 += c.len_utf16();
+        }
+        v
+    };
+    let n = chars.len();
+    for i in 0..n {
+        let (byte_i, u16_i, ch) = chars[i];
+        let end_i = if i + 1 < n { chars[i + 1].0 } else { para.len() };
+
+        // Двойные знаки препинания: `..` (ровно две точки), `,,`, `;;`, `::`
+        if ch == '.' && (i == 0 || chars[i - 1].2 != '.') {
+            let mut j = i + 1;
+            while j < n && chars[j].2 == '.' {
+                j += 1;
+            }
+            if j - i == 2 {
+                let run_end = if j < n { chars[j].0 } else { para.len() };
+                push_punct_issue(
+                    out,
+                    para_idx,
+                    u16_i,
+                    &para[byte_i..run_end],
+                    "Две точки",
+                    "Лишняя точка подряд или неполное многоточие.",
+                    "OFFLINE_DOUBLE_PUNCT",
+                    vec![".".to_string(), "…".to_string()],
+                );
+            }
+        } else if matches!(ch, ',' | ';' | ':') && (i == 0 || chars[i - 1].2 != ch) {
+            let mut j = i + 1;
+            while j < n && chars[j].2 == ch {
+                j += 1;
+            }
+            if j - i >= 2 {
+                let run_end = if j < n { chars[j].0 } else { para.len() };
+                push_punct_issue(
+                    out,
+                    para_idx,
+                    u16_i,
+                    &para[byte_i..run_end],
+                    "Двойной знак",
+                    "Повтор знака препинания.",
+                    "OFFLINE_DOUBLE_PUNCT",
+                    vec![ch.to_string()],
+                );
+            }
+        }
+
+        // Лишний пробел перед `,`, `;`, `:`, `.`, `!`, `?`
+        if matches!(ch, ',' | ';' | ':' | '.' | '!' | '?') && i > 0 && is_horiz_space(chars[i - 1].2) {
+            let mut sp = i - 1;
+            while sp > 0 && is_horiz_space(chars[sp - 1].2) {
+                sp -= 1;
+            }
+            let has_before = sp > 0 && (chars[sp - 1].2.is_alphanumeric() || is_close_wrap(chars[sp - 1].2));
+            let is_ellipsis = ch == '.' && i + 1 < n && chars[i + 1].2 == '.';
+            let is_colon_emoticon = ch == ':'
+                && i + 1 < n
+                && (matches!(chars[i + 1].2, ')' | '(')
+                    || (chars[i + 1].2 == '-' && i + 2 < n && matches!(chars[i + 2].2, ')' | '(' | 'D')));
+            if has_before && !is_ellipsis && !is_colon_emoticon {
+                let (sp_byte, sp_u16, _) = chars[sp];
+                let repl = if matches!(ch, ',' | ';' | ':')
+                    && i + 1 < n
+                    && (chars[i + 1].2.is_alphanumeric() || is_open_wrap(chars[i + 1].2))
+                {
+                    format!("{ch} ")
+                } else {
+                    ch.to_string()
+                };
+                push_punct_issue(
+                    out,
+                    para_idx,
+                    sp_u16,
+                    &para[sp_byte..end_i],
+                    "Лишний пробел",
+                    "Пробел перед знаком препинания не нужен.",
+                    "OFFLINE_PUNCT_SPACE_BEFORE",
+                    vec![repl],
+                );
+            }
+        }
+
+        // Пропущенный пробел после знака препинания
+        if i + 1 < n {
+            let next_c = chars[i + 1].2;
+            let prev_c = (i > 0).then(|| chars[i - 1].2);
+            let next_end = if i + 2 < n { chars[i + 2].0 } else { para.len() };
+
+            if matches!(ch, ',' | ';' | ':') {
+                let digit_pair = prev_c.is_some_and(|c| c.is_ascii_digit()) && next_c.is_ascii_digit();
+                let url_or_path = ch == ':' && matches!(next_c, '/' | '\\');
+                let emoticon = ch == ':'
+                    && !prev_c.is_some_and(|c| c.is_alphabetic())
+                    && matches!(next_c, '-' | '(' | ')' | 'D' | 'P' | 'O' | 'o' | '*');
+                let has_prev = prev_c.is_some_and(|c| c.is_alphanumeric() || is_close_wrap(c));
+                let needs_space_target = next_c.is_alphanumeric() || is_open_wrap(next_c);
+                if has_prev && needs_space_target && !digit_pair && !url_or_path && !emoticon {
+                    push_punct_issue(
+                        out,
+                        para_idx,
+                        u16_i,
+                        &para[byte_i..next_end],
+                        "Нет пробела",
+                        "После знака препинания нужен пробел.",
+                        "OFFLINE_PUNCT_SPACE_AFTER",
+                        vec![format!("{ch} {next_c}")],
+                    );
+                }
+            } else if matches!(ch, '.' | '!' | '?') && next_c.is_alphabetic() && next_c.is_uppercase() {
+                let in_url = (i > 0 && chars[i - 1].2 == '/')
+                    || (ch == '.' && next_c.is_ascii() && prev_c.is_some_and(|c| c.is_ascii_alphanumeric()));
+                let ok_before = if ch == '.' {
+                    (i >= 2 && chars[i - 1].2.is_alphabetic() && chars[i - 2].2.is_alphabetic())
+                        || prev_c.is_some_and(is_close_wrap)
+                } else {
+                    prev_c.is_some_and(|c| c.is_alphanumeric() || is_close_wrap(c) || matches!(c, '!' | '?'))
+                };
+                if ok_before && !in_url {
+                    push_punct_issue(
+                        out,
+                        para_idx,
+                        u16_i,
+                        &para[byte_i..next_end],
+                        "Нет пробела",
+                        "После знака конца предложения нужен пробел.",
+                        "OFFLINE_PUNCT_SPACE_AFTER",
+                        vec![format!("{ch} {next_c}")],
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn is_ru_speech_or_thought_verb(lower: &str) -> bool {
+    matches!(
+        lower,
+        "сказал" | "сказала" | "сказали" | "сказало" | "говорит" | "говорил" | "говорила" | "говорили"
+            | "думает" | "думал" | "думала" | "думали" | "подумал" | "подумала" | "подумали"
+            | "считает" | "считал" | "считала" | "считали" | "решил" | "решила" | "решили"
+            | "знает" | "знал" | "знала" | "знали" | "понял" | "поняла" | "поняли"
+            | "увидел" | "увидела" | "увидели" | "видел" | "видела" | "видели"
+            | "заметил" | "заметила" | "заметили" | "услышал" | "услышала" | "услышали"
+            | "слышал" | "слышала" | "слышали" | "почувствовал" | "почувствовала" | "почувствовали"
+            | "чувствовал" | "чувствовала" | "чувствовали" | "ответил" | "ответила" | "ответили"
+            | "написал" | "написала" | "написали" | "добавил" | "добавила" | "добавили"
+            | "пояснил" | "пояснила" | "пояснили" | "признался" | "призналась" | "признались"
+            | "сообщил" | "сообщила" | "сообщили" | "предупредил" | "предупредила" | "предупредили"
+            | "обещал" | "обещала" | "обещали" | "пообещал" | "пообещала" | "пообещали"
+            | "надеялся" | "надеялась" | "надеялись" | "верил" | "верила" | "верили"
+            | "поверил" | "поверила" | "поверили" | "казалось" | "оказалось" | "выяснилось"
+    )
+}
+
+fn is_ru_coord_conj(lower: &str) -> bool {
+    matches!(lower, "и" | "а" | "но" | "да" | "или" | "либо")
+}
+
+fn check_ru_commas(para_idx: usize, para: &str, lang: &str, toks: &[TokenSpan<'_>], out: &mut Vec<Value>) {
+    if lang == "en" || !para.chars().any(is_cyrillic) || toks.len() < 2 {
+        return;
+    }
+    let lows: Vec<String> = toks.iter().map(|t| yo_to_e(&t.text.to_lowercase())).collect();
+    for w in 1..toks.len() {
+        let prev = &toks[w - 1];
+        let curr = &toks[w];
+        let between = &para[prev.byte_end..curr.byte_start];
+        if between.is_empty() || !between.chars().all(is_horiz_space) {
+            continue;
+        }
+        let prev_low = lows[w - 1].as_str();
+        let curr_low = lows[w].as_str();
+        if is_ru_coord_conj(prev_low) {
+            continue;
+        }
+        let next = toks.get(w + 1);
+        let next_low = lows.get(w + 1).map(|s| s.as_str());
+        let next_ws = next
+            .map(|nx| {
+                let sep = &para[curr.byte_end..nx.byte_start];
+                !sep.is_empty() && sep.chars().all(is_horiz_space)
+            })
+            .unwrap_or(false);
+
+        let mut span_end: Option<(&TokenSpan<'_>, &str)> = None;
+        if curr_low == "но"
+            && !matches!(
+                prev_low,
+                "одно" | "главное" | "единственное" | "большое" | "маленькое" | "свое"
+                    | "это" | "такое" | "без" | "никаких" | "никакого" | "никакое"
+            )
+        {
+            span_end = Some((curr, curr.text));
+        } else if matches!(
+            curr_low,
+            "зато" | "однако" | "поскольку" | "ибо" | "во-первых" | "во-вторых" | "в-третьих"
+        ) {
+            span_end = Some((curr, curr.text));
+        } else if matches!(curr_low, "чтобы" | "чтоб")
+            && !matches!(prev_low, "того" | "тем" | "не" | "только" | "лишь" | "вроде")
+            && !(w >= 2 && lows[w - 2] == "не" && prev_low == "то")
+        {
+            span_end = Some((curr, curr.text));
+        } else if curr_low == "что"
+            && is_ru_speech_or_thought_verb(prev_low)
+            && !matches!(next_low, Some("то" | "ли" | "ль" | "нибудь" | "либо"))
+        {
+            span_end = Some((curr, curr.text));
+        } else if next_ws {
+            let two_word = match (curr_low, next_low) {
+                ("потому", Some("что"))
+                    if !matches!(prev_low, "не" | "именно" | "только" | "лишь" | "просто" | "вообще" | "все") =>
+                {
+                    Some("потому что")
+                }
+                ("так", Some("как"))
+                    if !matches!(
+                        prev_low,
+                        "не" | "все" | "точно" | "прямо" | "именно" | "почти" | "примерно" | "только" | "вот" | "разве"
+                    ) =>
+                {
+                    Some("так как")
+                }
+                ("то", Some("есть")) => Some("то есть"),
+                ("а", Some("именно")) => Some("а именно"),
+                ("кроме", Some("того")) => Some("кроме того"),
+                ("более", Some("того")) => Some("более того"),
+                _ => None,
+            };
+            if let Some(phrase) = two_word {
+                if let Some(nx) = next {
+                    span_end = Some((nx, phrase));
+                }
+            }
+        }
+
+        if let Some((end_tok, label)) = span_end {
+            let text = &para[prev.byte_start..end_tok.byte_end];
+            let repl = format!("{},{}{}", prev.text, between, &para[curr.byte_start..end_tok.byte_end]);
+            push_punct_issue(
+                out,
+                para_idx,
+                prev.u16_start,
+                text,
+                "Пропущена запятая",
+                &format!("Перед «{label}» нужна запятая."),
+                "OFFLINE_RU_COMMA_BEFORE",
+                vec![repl],
+            );
         }
     }
 }
@@ -1037,6 +1347,7 @@ impl OfflineSpell {
                 continue;
             }
             check_paragraph_punctuation(para_idx, para, lang, &mut open_guillemet, &mut out);
+            check_paragraph_spacing_and_double_punct(para_idx, para, &mut out);
 
             let toks = tokenize_paragraph(para);
             for w in 1..toks.len() {
@@ -1065,6 +1376,7 @@ impl OfflineSpell {
                     }));
                 }
             }
+            check_ru_commas(para_idx, para, lang, &toks, &mut out);
 
             for tok in toks {
                 let Some(tlang) = token_lang(tok.text, lang) else {
@@ -1411,5 +1723,77 @@ mod tests {
             "unexpected punct issues: {:?}",
             punct
         );
+    }
+
+    #[test]
+    fn offline_spell_flags_basic_punctuation_and_commas() {
+        let tmp = tmpdir("offline-spell-basic-punct");
+        write_mini_ru_dict(&tmp);
+        std::fs::write(tmp.join("en.aff"), "SET UTF-8\n").unwrap();
+        std::fs::write(tmp.join("en.dic"), "3\nHello\nworld\nopen\n").unwrap();
+        let svc = OfflineSpell::new(tmp);
+        let cancel = AtomicBool::new(false);
+
+        let custom: Vec<String> = [
+            "Привет", "мир", "Я", "хотел", "пойти", "но", "устал", "сказал", "что",
+            "ушел", "потому", "для", "того", "чтобы", "одно", "не", "дом", "вот",
+            "красный", "синий", "цвета", "три", "а", "именно", "текст", "тут",
+            "hello", "world",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+
+        let paras = vec![
+            "Привет , мир..".to_string(),
+            "Он ушел,, потому что устал.".to_string(),
+            "Я хотел пойти но устал.".to_string(),
+            "Он сказал что дом тут.".to_string(),
+            "Три цвета а именно красный и синий.".to_string(),
+            "Числа 1,5 и 3.14, время 10:30, многоточие... Разве?! И одно но для того чтобы не потому что.".to_string(),
+            "[Незакрытая и “незакрытая.".to_string(),
+            "Он ушел домой потому что устал.".to_string(),
+            "Привет,мир и Привет ,мир. Hello!World".to_string(),
+        ];
+
+        let issues = svc.check_paragraphs(&paras, "ru", &custom, &cancel, &|_, _| {}).unwrap();
+        let rules: Vec<(usize, &str, &str)> = issues
+            .iter()
+            .map(|x| (
+                x["para"].as_u64().unwrap() as usize,
+                x["ruleId"].as_str().unwrap(),
+                x["text"].as_str().unwrap(),
+            ))
+            .collect();
+
+        assert!(rules.contains(&(0, "OFFLINE_PUNCT_SPACE_BEFORE", " ,")), "got {:?}", rules);
+        assert!(rules.contains(&(0, "OFFLINE_DOUBLE_PUNCT", "..")), "got {:?}", rules);
+        assert!(rules.contains(&(1, "OFFLINE_DOUBLE_PUNCT", ",,")), "got {:?}", rules);
+        assert!(!issues.iter().any(|x| x["para"] == json!(1) && x["ruleId"] == json!("OFFLINE_RU_COMMA_BEFORE")), "got {:?}", rules);
+        assert!(rules.contains(&(2, "OFFLINE_RU_COMMA_BEFORE", "пойти но")), "got {:?}", rules);
+        assert!(rules.contains(&(3, "OFFLINE_RU_COMMA_BEFORE", "сказал что")), "got {:?}", rules);
+        assert!(rules.contains(&(4, "OFFLINE_RU_COMMA_BEFORE", "цвета а именно")), "got {:?}", rules);
+        assert!(!issues.iter().any(|x| x["para"] == json!(5) && x["kind"] == json!("punctuation")), "false positive on para 5: {:?}", rules);
+        assert!(rules.contains(&(6, "OFFLINE_UNPAIRED_PUNCT", "[")), "got {:?}", rules);
+        assert!(rules.contains(&(6, "OFFLINE_UNPAIRED_PUNCT", "“")), "got {:?}", rules);
+        assert!(rules.contains(&(7, "OFFLINE_RU_COMMA_BEFORE", "домой потому что")), "got {:?}", rules);
+        assert!(rules.contains(&(8, "OFFLINE_PUNCT_SPACE_AFTER", ",м")), "got {:?}", rules);
+        assert!(rules.contains(&(8, "OFFLINE_PUNCT_SPACE_AFTER", "!W")), "got {:?}", rules);
+        let both_space = issues
+            .iter()
+            .find(|x| x["para"] == json!(8) && x["ruleId"] == json!("OFFLINE_PUNCT_SPACE_BEFORE"))
+            .unwrap();
+        assert_eq!(both_space["replacements"][0], json!(", "));
+
+        // В английском режиме парные “...” допустимы, а непарная “ ловится
+        let en_issues = svc
+            .check_paragraphs(&["Hello “world” and “open".to_string()], "en", &custom, &cancel, &|_, _| {})
+            .unwrap();
+        let en_unpaired: Vec<&str> = en_issues
+            .iter()
+            .filter(|x| x["ruleId"] == json!("OFFLINE_UNPAIRED_PUNCT"))
+            .map(|x| x["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(en_unpaired, vec!["“"]);
     }
 }

@@ -246,6 +246,29 @@ test('TypeSounds и Ambient восстанавливаются после про
     amb.play('rain');
     assert.equal(contexts.length, 3);
     assert.equal(amb.bus.context, contexts[2]);
+
+    // 5. Короткое сворачивание (~1 с, >500 мс) или blur с замершими часами тоже пересоздаёт контекст
+    contexts[2].state = 'running';
+    contexts[2].currentTime = 5;
+    winHandlers.blur.forEach((fn) => fn());
+    clockNow = 30800; // пауза 800 мс (было +800 мс от 30000), currentTime остался 5
+    winHandlers.focus.forEach((fn) => fn());
+    assert.equal(contexts[2].closed, true);
+
+    // 6. Первый звук на просыпающемся контексте доигрывается после разрешения resume()
+    let resolveResume = null;
+    FakeAudioContext.prototype.resume = function resumeDeferred() {
+      this.resumes += 1;
+      return new Promise((res) => { resolveResume = () => { this.state = 'running'; res(); }; });
+    };
+    perfNow = 5000;
+    snd.play('key');
+    assert.equal(contexts.length, 4);
+    assert.equal(contexts[3].started, 0);
+    resolveResume();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.ok(contexts[3].started > 0, 'первый удар клавиши должен прозвучать сразу после resume()');
   } finally {
     if (amb) amb.reset();
     if (snd) snd._drop();
@@ -279,4 +302,14 @@ test('Десктопный #toolbar .bar-info не схлопывает #barStre
   );
   assert.match(css, /#toolbar #barStreak\s*\{/);
   assert.match(css, /#toolbar #barStreak\.met\s*\{/);
+});
+
+test('Вторая панель (editor2) подключает SpellSkip, TypeAnim, HiddenMarks и Typography', () => {
+  const pane2 = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '05-pane2.js'), 'utf8');
+  const look = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '21-look.js'), 'utf8');
+  assert.match(pane2, /SpellSkip/);
+  assert.match(pane2, /TypeAnim\.configure/);
+  assert.match(pane2, /HiddenMarks\.configure/);
+  assert.match(pane2, /Typography\.configure/);
+  assert.match(look, /for\s*\(const\s+ed\s+of\s+\[editor,\s*editor2\]\)\s*if\s*\(ed\)\s*refreshMarks\(ed\)/);
 });

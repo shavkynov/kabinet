@@ -150,6 +150,7 @@ async function renameProjectTo(name) {
       const t = readToday();
       if (t.by[old] != null) { t.by[proj.name] = (Number(t.by[proj.name]) || 0) + Number(t.by[old]); delete t.by[old]; localStorage.setItem('kabinet.today', JSON.stringify(t)); }
     } catch { /* счётчик начнётся заново */ }
+    if (typeof renameTrackedProject === 'function' && typeof wordTracker !== 'undefined') renameTrackedProject(wordTracker, old, proj.name);
     project = proj;
     $('#projectName').textContent = proj.name;
     document.title = t('{0} — Кабинет', proj.name);

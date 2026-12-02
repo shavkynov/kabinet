@@ -241,6 +241,92 @@ function toggleRestDay(rawState, weekday, now = new Date()) {
   return { state: next, changed: true, summary };
 }
 
+function createWordTracker() {
+  return new Map();
+}
+
+/**
+ * Учитывает слова по верхней планке (high-water mark) на документ за писательский день:
+ * правки опечаток, удаления и повторный набор не раздувают серию, а вставки не засчитываются.
+ */
+function trackDocDelta(tracker, dayKey, docKey, beforeWords, afterWords, opts = {}) {
+  if (!tracker || !dayKey || !docKey) return 0;
+  const before = Math.max(0, Math.round(Number(beforeWords) || 0));
+  const after = Math.max(0, Math.round(Number(afterWords) || 0));
+  const { isNonTyped = false, isHistory = false } = opts;
+
+  let entry = tracker.get(docKey);
+  if (!entry || entry.day !== dayKey) {
+    entry = { day: dayKey, baseline: before, maxTyped: 0, nonTypedAdded: 0, lastWords: before };
+    tracker.set(docKey, entry);
+  } else if (before !== entry.lastWords) {
+    const ext = before - entry.lastWords;
+    if (ext > 0) {
+      const overflow = Math.max(0, before - (entry.baseline + entry.maxTyped));
+      const shift = Math.min(ext, overflow);
+      entry.baseline += shift;
+      entry.nonTypedAdded += shift;
+    } else if (ext < 0 && entry.nonTypedAdded > 0) {
+      const dec = Math.min(-ext, entry.nonTypedAdded);
+      entry.baseline -= dec;
+      entry.nonTypedAdded -= dec;
+    }
+  }
+
+  const delta = after - before;
+  entry.lastWords = after;
+
+  if (isHistory) {
+    if (delta > 0) {
+      const typedAfter = after - entry.baseline;
+      if (typedAfter > entry.maxTyped) {
+        const shift = typedAfter - entry.maxTyped;
+        entry.baseline += shift;
+        entry.nonTypedAdded += shift;
+      }
+    } else if (delta < 0 && entry.nonTypedAdded > 0) {
+      const restore = Math.min(-delta, entry.nonTypedAdded);
+      entry.baseline -= restore;
+      entry.nonTypedAdded -= restore;
+    }
+    return 0;
+  }
+
+  if (isNonTyped) {
+    if (delta > 0) {
+      const overflow = Math.max(0, after - (entry.baseline + entry.maxTyped));
+      const shift = Math.min(delta, overflow);
+      entry.baseline += shift;
+      entry.nonTypedAdded += shift;
+    } else if (delta < 0 && entry.nonTypedAdded > 0) {
+      const drop = Math.min(-delta, entry.nonTypedAdded);
+      entry.baseline -= drop;
+      entry.nonTypedAdded -= drop;
+    }
+    return 0;
+  }
+
+  const typedNow = after - entry.baseline;
+  if (typedNow <= entry.maxTyped) return 0;
+  const credit = typedNow - entry.maxTyped;
+  entry.maxTyped = typedNow;
+  return credit;
+}
+
+function renameTrackedProject(tracker, oldProjectName, newProjectName) {
+  if (!tracker || !oldProjectName || !newProjectName || oldProjectName === newProjectName) return;
+  const oldPrefix = `${oldProjectName}:`;
+  const newPrefix = `${newProjectName}:`;
+  const moved = [];
+  for (const [k, v] of tracker.entries()) {
+    if (k.startsWith(oldPrefix)) moved.push([k, `${newPrefix}${k.slice(oldPrefix.length)}`, v]);
+  }
+  for (const [oldKey, newKey, v] of moved) {
+    tracker.delete(oldKey);
+    tracker.set(newKey, v);
+  }
+}
+
 module.exports = {
   DEFAULT_GOAL,
   MIN_GOAL,
@@ -258,4 +344,7 @@ module.exports = {
   recordTypedWords,
   setDailyGoal,
   toggleRestDay,
+  createWordTracker,
+  trackDocDelta,
+  renameTrackedProject,
 };

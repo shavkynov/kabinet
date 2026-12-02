@@ -291,3 +291,27 @@ test('одна-две главы, удалённые снаружи, по-пре
   assert.ok(!fs.existsSync(path.join(a, 'Главы', `${ids[1]}.md`)));
   assert.ok(fs.existsSync(path.join(a, 'Главы', `${ids[0]}.md`)));
 });
+
+test('картинки из папки «Картинки» синхронизируются между устройствами', async () => {
+  const a = tmp('img-a');
+  const b = tmp('img-b');
+  make(a);
+  fs.mkdirSync(path.join(a, 'Картинки'), { recursive: true });
+  fs.writeFileSync(path.join(a, 'Картинки', 'hero.png'), Buffer.from([137, 80, 78, 71]));
+
+  const ext = fakeFolder();
+  const sa = folder.createFolderSync(a, ext, { stateFile: path.join(a, '..', 'img-a.json') });
+  await sa.exportAll();
+  assert.ok(ext.nodes.has('Картинки/hero.png'));
+
+  const sb = folder.createFolderSync(b, ext, { stateFile: path.join(b, '..', 'img-b.json') });
+  await sb.importAll();
+  assert.ok(fs.existsSync(path.join(b, 'Картинки', 'hero.png')));
+
+  // Изменение новой картинки после инициализации также приходит при sync()
+  fs.writeFileSync(path.join(a, 'Картинки', 'map.jpg'), Buffer.from([1, 2, 3, 4]));
+  await sa.push(['Картинки/map.jpg']);
+  const pulled = await sb.sync();
+  assert.ok(pulled.pulled.includes('Картинки/map.jpg'));
+  assert.ok(fs.existsSync(path.join(b, 'Картинки', 'map.jpg')));
+});

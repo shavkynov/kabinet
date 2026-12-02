@@ -83,18 +83,32 @@ async function unbindWord(card, word) {
   if (ok) setStatus('ok', `«${word}» больше не считается ссылкой`);
 }
 
+function ignoreSpellWordAll(w) {
+  for (const ed of [editor, editor2]) if (ed) ignoreSpellWord(ed, w);
+}
+
 // Правый клик в тексте: главный процесс присылает подсказки орфографии, а меню рисуем сами.
 // Порядок: исправление слова, замечание проверки текста, ссылки на карточки, обычные команды правки.
 function onNativeContext(p) {
   closeMenu();
   const target = document.elementFromPoint(p.x, p.y);
-  const inEditor = !!(target && target.closest && target.closest('.ProseMirror')) && editor.isEditable;
+  const pm = target && target.closest && target.closest('.ProseMirror');
+  const activeEd = pm && typeof editor2 !== 'undefined' && editor2 && editor2.view && editor2.view.dom === pm ? editor2 : editor;
+  const inEditor = !!(pm && activeEd && activeEd.isEditable);
+  const isMainEd = activeEd === editor;
   const groups = [];
   const wordTail = []; // нижний блок меню: связать с карточкой / создать карточку
 
   if (p.misspelledWord) {
     const w = p.misspelledWord;
-    const g = p.suggestions.map((sg) => ({ label: sg, raw: true, onClick: () => api.replaceMisspelling(sg).catch((e) => showError(e.message)) }));
+    const g = p.suggestions.map((sg) => ({
+      label: sg,
+      raw: true,
+      onClick: () => {
+        window.__kabinetNonTypedUntil = Date.now() + 250;
+        return api.replaceMisspelling(sg).catch((e) => showError(e.message));
+      },
+    }));
     if (!g.length) g.push({ label: t('Вариантов нет'), disabled: true });
     g.push({
       label: t('Добавить «{0}» в словарь', w),
@@ -102,23 +116,23 @@ function onNativeContext(p) {
         .then(() => { if (api.spellLearn) api.spellLearn(w).catch(() => {}); window.dispatchEvent(new Event('kabinet:dict-changed')); setStatus('ok', t('«{0}» добавлено в словарь', w)); })
         .catch((e) => showError(e.message)),
     });
-    if (editor && inEditor) g.push({ label: t('Пропустить'), onClick: () => ignoreSpellWord(editor, w) });
+    if (inEditor) g.push({ label: t('Пропустить'), onClick: () => ignoreSpellWordAll(w) });
     groups.push(g);
   }
 
   // Системная красная волна: слово и подсказки от окна недоступны, поэтому слово под курсором
   // можно добавить в словарь проекта или пропустить (обе кнопки убирают волну).
-  if (inEditor && settings.spellOn && !p.misspelledWord && !p.spellAvailable && !(checker && checker.issueAtPoint(p.x, p.y))) {
-    const w = wordAtPoint(editor, p.x, p.y);
+  if (inEditor && settings.spellOn && !p.misspelledWord && !p.spellAvailable && !(isMainEd && checker && checker.issueAtPoint(p.x, p.y))) {
+    const w = wordAtPoint(activeEd, p.x, p.y);
     if (w && w.length >= 2 && !isSpellSkipped(w)) {
       groups.push([
         { label: t('Добавить «{0}» в словарь', w), onClick: () => api.addCheckWord(w).then(() => { window.dispatchEvent(new Event('kabinet:dict-changed')); setStatus('ok', t('«{0}» добавлено в словарь', w)); }).catch((e) => showError(e.message)) },
-        { label: t('Пропустить'), onClick: () => ignoreSpellWord(editor, w) },
+        { label: t('Пропустить'), onClick: () => ignoreSpellWordAll(w) },
       ]);
     }
   }
 
-  if (inEditor && checker) {
+  if (inEditor && isMainEd && checker) {
     const d = checker.issueAtPoint(p.x, p.y);
     if (d) {
       const sp = d.spec;
@@ -134,7 +148,7 @@ function onNativeContext(p) {
     }
   }
 
-  if (inEditor && project) {
+  if (inEditor && isMainEd && project) {
     const hits = analysisAt(editor.view, p.x, p.y);
     if (hits.length) {
       groups.push(hits.map((h) => ({
@@ -158,8 +172,8 @@ function onNativeContext(p) {
       }
     }
     // Про выделенное слово: «Связать с…» и «Создать…» собираются в самом низу меню (см. ниже).
-    const { from, to, empty } = editor.state.selection;
-    const sel = empty ? '' : editor.state.doc.textBetween(from, to, ' ').replace(/\s+/g, ' ').trim();
+    const { from, to, empty } = activeEd.state.selection;
+    const sel = empty ? '' : activeEd.state.doc.textBetween(from, to, ' ').replace(/\s+/g, ' ').trim();
     if (sel && sel.length <= 80) {
       if (settings.links) {
         for (const [kind, title] of [['character', 'Связать с персонажем'], ['place', 'Связать с местом'], ['item', 'Связать с предметом']].filter(([k]) => kindEnabled(k))) {
@@ -184,8 +198,8 @@ function onNativeContext(p) {
   }
 
   if (inEditor) {
-    const { from, to, empty } = editor.state.selection;
-    const w = empty ? '' : cleanFiller(editor.state.doc.textBetween(from, to, ' '));
+    const { from, to, empty } = activeEd.state.selection;
+    const w = empty ? '' : cleanFiller(activeEd.state.doc.textBetween(from, to, ' '));
     if (w && w.split(' ').length <= 4 && !settings.fillers.includes(w)) {
       const shown = w.length > 28 ? `${w.slice(0, 28)}…` : w;
       groups.push([{ label: t('Добавить «{0}» в слова-паразиты', shown), raw: true, onClick: () => {
@@ -206,7 +220,14 @@ function onNativeContext(p) {
   if (p.isEditable) edit.push({ label: t('Вырезать'), disabled: !f.canCut, onClick: () => api.editCommand('cut') });
   if (p.isEditable || p.selectionText) edit.push({ label: t('Копировать'), disabled: !f.canCopy, onClick: () => api.editCommand('copy') });
   if (p.isEditable) {
-    edit.push({ label: t('Вставить'), disabled: !f.canPaste, onClick: () => api.editCommand('paste') });
+    edit.push({
+      label: t('Вставить'),
+      disabled: !f.canPaste,
+      onClick: () => {
+        window.__kabinetNonTypedUntil = Date.now() + 250;
+        return api.editCommand('paste');
+      },
+    });
     edit.push({ label: t('Выделить всё'), onClick: () => api.editCommand('selectAll') });
   }
   if (edit.length) groups.push(edit);

@@ -357,6 +357,7 @@ export function initTextCheck(ctx) {
     const serverRow = $('#checkServerRow');
     const kindsBox = $('#checkKindsBox');
     const ltHint = $('#checkLtHint');
+    const offlineHint = $('#checkOfflineHint');
     if (modeRow) modeRow.hidden = !avail;
     const mode = avail && cfg.mode !== 'online' ? 'offline' : 'online';
     if (modeSel) modeSel.value = mode;
@@ -364,6 +365,7 @@ export function initTextCheck(ctx) {
     if (serverRow) serverRow.hidden = offline;
     if (kindsBox) kindsBox.hidden = offline;
     if (ltHint) ltHint.hidden = offline;
+    if (offlineHint) offlineHint.hidden = !offline;
   }
 
   async function open() {
@@ -426,8 +428,9 @@ export function initTextCheck(ctx) {
   });
   $('#btnCheckReset').addEventListener('click', async () => {
     try {
-      cfg = await api.setCheckConfig({ disabledRules: [], words: [], consent: false });
-      ctx.setStatus('ok', t('Исключения и согласие сброшены'));
+      cfg = await api.setCheckConfig({ disabledRules: [], consent: false });
+      syncModeUi();
+      ctx.setStatus('ok', t('Исключения правил и согласие сброшены'));
     } catch (err) { ctx.showError(err.message); }
   });
 
