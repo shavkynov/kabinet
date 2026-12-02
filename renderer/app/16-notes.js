@@ -42,7 +42,16 @@ function updateNoteTitle() {
   const el = $('#noteTitle');
   if (!el) return;
   const it = noteId ? itemsOf('note').find((c) => c.id === noteId) : null;
-  el.textContent = it ? `· ${it.title}` : '';
+  el.textContent = '';
+  if (!it) return;
+  el.append('· ');
+  if (it.icon) {
+    const ic = document.createElement('span');
+    ic.className = 'ic-inline';
+    renderIconEl(ic, it.icon);
+    el.append(ic, ' ');
+  }
+  el.append(document.createTextNode(it.title));
 }
 
 async function openNote(id) {
@@ -205,6 +214,7 @@ function makeCardList(kind, selector) {
     numbered: false,
     getItems: () => itemsOf(kind),
     getSelectedId: () => (currentKind === kind ? currentId : null),
+    renderIcon: renderIconEl,
     onOpen: (id) => openDoc(kind, id),
     onAdd: () => addDoc(kind),
     onDelete: () => deleteDoc(kind, currentKind === kind ? currentId : null),
@@ -270,6 +280,7 @@ function wireLists() {
     numbered: false,
     getItems: () => itemsOf('note'),
     getSelectedId: () => noteId,
+    renderIcon: renderIconEl,
     onOpen: (id) => openNote(id),
     onAdd: () => addNote(),
     onDelete: () => deleteNote(noteId),

@@ -264,6 +264,22 @@ pub fn merge_meta(local: &[u8], remote: &[u8]) -> Option<Vec<u8>> {
         }
         if trash.len() != before { out.insert("trash".into(), Value::Array(trash)); changed = true; }
     }
+    if let Some(remote_icons) = r.get("customIcons").and_then(|x| x.as_array()) {
+        let base_icons = ours("customIcons");
+        let mut merged_icons: Vec<Value> = Vec::new();
+        let mut seen_icons: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for v in base_icons.iter().chain(remote_icons.iter()) {
+            let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+            if seen_icons.insert(s.to_string()) {
+                merged_icons.push(json!(s));
+                if merged_icons.len() >= 120 { break; }
+            }
+        }
+        if merged_icons.len() > base_icons.len() || (l.get("customIcons").is_none() && !merged_icons.is_empty()) {
+            out.insert("customIcons".into(), Value::Array(merged_icons));
+            changed = true;
+        }
+    }
     let text = if changed { Some(serde_json::to_string_pretty(&Value::Object(out)).ok()?.into_bytes()) } else { None };
     // слова словаря (добавленные на другом устройстве) сливаются тем же проходом
     merge_meta_words(text.as_deref().unwrap_or(local), remote).or(text)
@@ -974,6 +990,11 @@ mod tests {
         assert_eq!(v["chapters"][0]["title"], "Начало", "наше название остаётся");
         assert_eq!(v["chapters"][1]["title"], "Работа", "название чужой главы сохранено");
         assert!(merge_meta(local, local).is_none());
+
+        let ci_local = r#"{"name":"P","chapters":[],"customIcons":["🦊"]}"#.as_bytes();
+        let ci_remote = r#"{"name":"P","chapters":[],"customIcons":["🦊","img:abcdef12.png","🐺"]}"#.as_bytes();
+        let ci_merged: Value = serde_json::from_slice(&merge_meta(ci_local, ci_remote).unwrap()).unwrap();
+        assert_eq!(ci_merged["customIcons"], json!(["🦊", "img:abcdef12.png", "🐺"]));
     }
 
     /// Слияние слов словаря в конфликтной ветке: сохранение меты между чтением и записью не должно теряться.

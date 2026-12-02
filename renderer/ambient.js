@@ -19,6 +19,9 @@ export class Ambient {
     this.volume = 0.4;
     this.current = null; // { variant, out, stops: [fn] }
     this.buffers = null;
+    if (sounds && typeof sounds.addActiveChecker === 'function') {
+      sounds.addActiveChecker(() => !!this.current);
+    }
   }
 
   _ctx() {

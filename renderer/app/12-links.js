@@ -182,7 +182,7 @@ function onNativeContext(p) {
             wordTail.push({ label: t(title), disabled: true });
             continue;
           }
-          const sub = list.map((c) => ({ label: `${c.icon ? `${c.icon} ` : ''}${c.title}`, raw: true, onClick: () => bindWord(c, sel) }));
+          const sub = list.map((c) => ({ label: c.title, icon: c.icon, renderIcon: renderIconEl, raw: true, onClick: () => bindWord(c, sel) }));
           wordTail.push({ label: t(title), submenu: sub });
         }
       }

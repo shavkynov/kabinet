@@ -71,19 +71,14 @@ function trashMenu(item, x, y) {
 function cardMenu(item, x, y, kind) {
   if (kind === 'trash') { trashMenu(item, x, y); return; }
   const ctl = listCtl(kind);
-  const entries = [];
-  if (kind !== 'note') {
-    entries.push(
-      iconGridEntry(kind, item),
-      { separator: true },
-    );
-  }
-  entries.push(
+  const entries = [
+    iconGridEntry(kind, item),
+    { separator: true },
     ...reorderMenuEntries(kind, item),
     { separator: true },
     { label: 'Переименовать', onClick: () => ctl.renameById(item.id) },
     { label: 'Переместить в Корзину', onClick: () => (kind === 'note' ? deleteNote(item.id) : deleteDoc(kind, item.id)) },
-  );
+  ];
   showMenu(x, y, entries);
 }
 

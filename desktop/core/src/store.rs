@@ -131,7 +131,24 @@ fn clean_goal(v: Option<&Value>) -> Option<i64> {
 
 fn clean_icon(v: Option<&Value>) -> Option<String> {
     let s = v?.as_str()?.trim();
-    if !s.is_empty() && s.encode_utf16().count() <= 16 { Some(s.to_string()) } else { None }
+    if s.is_empty() { return None; }
+    if let Some(file) = s.strip_prefix("img:") {
+        return is_image_name(file).then(|| format!("img:{}", file));
+    }
+    if s.encode_utf16().count() <= 16 { Some(s.to_string()) } else { None }
+}
+
+fn clean_custom_icons(arr: &[Value]) -> Vec<Value> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for x in arr {
+        let Some(icon) = clean_icon(Some(x)) else { continue };
+        if seen.insert(icon.clone()) {
+            out.push(Value::String(icon));
+            if out.len() >= 120 { break; }
+        }
+    }
+    out
 }
 
 fn clean_deadline(v: Option<&Value>) -> Option<String> {
@@ -428,6 +445,7 @@ pub fn load_meta(dir: &Path) -> R<Map<String, Value>> {
     let skip_ok = meta.get("analysisSkip").and_then(|s| s.as_object()).map(|o| !o.is_empty()).unwrap_or(false);
     if !skip_ok { meta.remove("analysisSkip"); }
     if let Some(Value::Array(w)) = meta.get("words").cloned() { meta.insert("words".into(), Value::Array(clean_words(&w))); } else { meta.remove("words"); }
+    if let Some(Value::Array(ic)) = meta.get("customIcons").cloned() { meta.insert("customIcons".into(), Value::Array(clean_custom_icons(&ic))); } else { meta.remove("customIcons"); }
     match clean_deadline(meta.get("deadline")) { Some(d) => { meta.insert("deadline".into(), json!(d)); } None => { meta.remove("deadline"); } }
     match clean_goal(meta.get("defaultGoal")) { Some(g) => { meta.insert("defaultGoal".into(), json!(g)); } None => { meta.remove("defaultGoal"); } }
     let unit_ok = matches!(meta.get("goalUnit").and_then(|u| u.as_str()), Some("words") | Some("chars"));
@@ -496,6 +514,7 @@ pub fn view(dir: &Path, meta: &Map<String, Value>) -> Value {
         "places": items_view(meta, "places"),
         "items": items_view(meta, "items"),
         "notes": items_view(meta, "notes"),
+        "customIcons": meta.get("customIcons").cloned().unwrap_or_else(|| json!([])),
         "templates": meta["templates"].clone(),
         "trash": trash,
     })
@@ -1047,7 +1066,7 @@ const SHORT_MAX: usize = 50_000;
 
 fn is_image_name(s: &str) -> bool {
     match s.rsplit_once('.') {
-        Some((stem, ext)) => valid_id(stem) && ["png", "jpg", "jpeg", "webp", "gif"].contains(&ext),
+        Some((stem, ext)) => valid_id(stem) && ["png", "jpg", "jpeg", "webp", "gif", "svg"].contains(&ext),
         None => false,
     }
 }
@@ -1159,6 +1178,14 @@ pub fn set_item_icon(dir: &Path, kind: &str, id: &str, icon: Option<&Value>) -> 
         Some(c) => { list_mut(&mut meta, list)[i]["icon"] = json!(c); }
         None => { if let Some(o) = list_mut(&mut meta, list)[i].as_object_mut() { o.remove("icon"); } }
     }
+    save_meta(dir, &meta)?;
+    Ok(view(dir, &meta))
+}
+
+pub fn set_custom_icons(dir: &Path, list: &Value) -> R<Value> {
+    let mut meta = load_meta(dir)?;
+    let items = list.as_array().map(|a| clean_custom_icons(a)).unwrap_or_default();
+    meta.insert("customIcons".into(), Value::Array(items));
     save_meta(dir, &meta)?;
     Ok(view(dir, &meta))
 }
@@ -1311,12 +1338,11 @@ pub fn set_analysis_skip(dir: &Path, raw: &Value) -> R<Value> {
     Ok(view(dir, &meta))
 }
 
-/// Копирует выбранную картинку в папку «Картинки» проекта, возвращает имя файла.
-pub fn add_image(dir: &Path, src: &Path) -> R<String> {
+fn store_image(dir: &Path, src: &Path, exts: &[&str], max_bytes: usize, err_ext: &str, err_size: &str) -> R<String> {
     let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    if !["png", "jpg", "jpeg", "webp", "gif"].contains(&ext.as_str()) { return Err("Поддерживаются картинки png, jpg, webp и gif.".into()); }
+    if !exts.contains(&ext.as_str()) { return Err(err_ext.into()); }
     let bytes = fs::read(src).map_err(|e| e.to_string())?;
-    if bytes.len() > 10 * 1024 * 1024 { return Err("Картинка слишком большая (больше 10 МБ).".into()); }
+    if bytes.len() > max_bytes { return Err(err_size.into()); }
     let folder = dir.join("Картинки");
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let taken: HashSet<String> = fs::read_dir(&folder).map(|rd| rd.filter_map(|e| e.ok())
@@ -1324,6 +1350,22 @@ pub fn add_image(dir: &Path, src: &Path) -> R<String> {
     let file = format!("{}.{}", new_id(&taken), if ext == "jpeg" { "jpg" } else { &ext });
     write_atomic_bytes(&folder.join(&file), &bytes)?;
     Ok(file)
+}
+
+/// Копирует выбранную картинку в папку «Картинки» проекта, возвращает имя файла.
+pub fn add_image(dir: &Path, src: &Path) -> R<String> {
+    store_image(
+        dir, src, &["png", "jpg", "jpeg", "webp", "gif"], 10 * 1024 * 1024,
+        "Поддерживаются картинки png, jpg, webp и gif.", "Картинка слишком большая (больше 10 МБ).",
+    )
+}
+
+/// Копирует файл иконки (включая SVG, до 2 МБ) в папку «Картинки» проекта, возвращает имя файла.
+pub fn add_icon_image(dir: &Path, src: &Path) -> R<String> {
+    store_image(
+        dir, src, &["png", "jpg", "jpeg", "webp", "gif", "svg"], 2 * 1024 * 1024,
+        "Поддерживаются картинки png, jpg, webp, gif и svg.", "Иконка слишком большая (больше 2 МБ).",
+    )
 }
 
 pub fn set_project_mode(dir: &Path, mode: Option<&str>) -> R<Value> {
@@ -1402,7 +1444,7 @@ pub fn read_image(dir: &Path, file: &str) -> R<Value> {
         .or_else(|_| fs::read(dir.join("Изображения").join(file)))
         .map_err(|_| "Картинка не найдена.".to_string())?;
     let ext = file.rsplit('.').next().unwrap_or("png");
-    let mime = match ext { "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif", _ => "image/png" };
+    let mime = match ext { "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif", "svg" => "image/svg+xml", _ => "image/png" };
     Ok(json!(format!("data:{};base64,{}", mime, base64(&bytes))))
 }
 
@@ -1789,5 +1831,32 @@ mod meta_copy_collision_tests {
         let data_url = read_image(&d, "oldimg01.png").unwrap();
         assert!(data_url.as_str().unwrap().starts_with("data:image/png;base64,"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn custom_icons_and_svg_icon_upload_persist() {
+        let base = std::env::temp_dir().join(format!("kab-cicons-rs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let d = base.join("p");
+        create_project(&d, "Иконки", None).unwrap();
+
+        std::fs::create_dir_all(&base).unwrap();
+        let svg = base.join("mark.svg");
+        std::fs::write(&svg, b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+        assert!(add_image(&d, &svg).is_err());
+        let icon_file = add_icon_image(&d, &svg).unwrap();
+        assert!(icon_file.ends_with(".svg"));
+        assert!(read_image(&d, &icon_file).unwrap().as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
+
+        let note = add_item(&d, "note", None).unwrap();
+        let nid = note["id"].as_str().unwrap();
+        let img_icon = format!("img:{}", icon_file);
+        let v1 = set_item_icon(&d, "note", nid, Some(&json!(img_icon))).unwrap();
+        assert_eq!(v1["notes"][0]["icon"], json!(img_icon));
+
+        let v2 = set_custom_icons(&d, &json!([img_icon, "🐺", "🐺", "too long string over limit"])).unwrap();
+        assert_eq!(v2["customIcons"], json!([img_icon, "🐺"]));
+        assert_eq!(open_project(&d).unwrap()["customIcons"], json!([img_icon, "🐺"]));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

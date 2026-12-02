@@ -719,6 +719,7 @@ function createBackend(host, { session } = {}) {
   handle('item:rename', (kind, id, title) => project.renameItem(requireDir(), kind, id, title));
   handle('item:move', (kind, id, index) => project.moveItem(requireDir(), kind, id, index));
   handle('item:setIcon', (kind, id, icon) => project.setItemIcon(requireDir(), kind, id, icon));
+  handle('project:setCustomIcons', (list) => project.setCustomIcons(requireDir(), list));
   handle('item:read', (kind, id) => project.readItem(requireDir(), kind, id));
   handle('item:write', (kind, id, text) => project.writeItem(requireDir(), kind, id, text));
   handle('item:delete', (kind, id) => project.deleteItem(requireDir(), kind, id));
@@ -732,6 +733,19 @@ function createBackend(host, { session } = {}) {
     const tmp = path.join('/tmp', `pick-${Date.now()}-${path.basename(picked[0].name)}`);
     fs.writeFileSync(tmp, Buffer.from(picked[0].data));
     try { return project.addImage(dir, tmp); } finally { try { fs.unlinkSync(tmp); } catch { /* временный файл */ } }
+  });
+  handle('icon:pick', async () => {
+    const dir = requireDir();
+    const picked = await host.pickFiles({ accept: 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml', multiple: true });
+    if (!picked.length) return [];
+    const out = [];
+    for (const f of picked.slice(0, 20)) {
+      const tmp = path.join('/tmp', `pick-ic-${Date.now()}-${out.length}-${path.basename(f.name)}`);
+      fs.writeFileSync(tmp, Buffer.from(f.data));
+      try { out.push(`img:${project.addImage(dir, tmp, { allowSvg: true, maxBytes: 2 * 1024 * 1024 })}`); }
+      finally { try { fs.unlinkSync(tmp); } catch { /* временный файл */ } }
+    }
+    return out;
   });
   handle('project:setTemplate', (kind, names) => project.setTemplate(requireDir(), kind, names));
 
@@ -1119,6 +1133,7 @@ function createBackend(host, { session } = {}) {
     renameItem: (kind, id, title) => call('item:rename', kind, id, title),
     moveItem: (kind, id, index) => call('item:move', kind, id, index),
     setItemIcon: (kind, id, icon) => call('item:setIcon', kind, id, icon),
+    setCustomIcons: (list) => call('project:setCustomIcons', list),
     deleteItem: (kind, id) => call('item:delete', kind, id),
     restoreTrash: (tid) => call('trash:restore', tid),
     purgeTrash: (tid) => call('trash:purge', tid),
@@ -1153,6 +1168,7 @@ function createBackend(host, { session } = {}) {
     cardMentions: (kind, id) => call('cards:mentions', kind, id),
     readImage: (file) => call('image:read', file),
     pickImage: () => call('image:pick'),
+    pickIcons: () => call('icon:pick'),
     setTemplate: (kind, names) => call('project:setTemplate', kind, names),
     writeDocSync: (kind, id, text) => writeDocSync(kind, id, text),
     onToggleSidebar: on('ui:toggleSidebar'),

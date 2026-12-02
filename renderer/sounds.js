@@ -32,31 +32,49 @@ export class TypeSounds {
     this.away = null;
     this.stuckSince = 0;
     this.lastResumeAt = 0;
+    this._lastResumeFromGesture = false;
     this._resumePromise = null;
+    this._pendingPlay = null;
     this.tick = null;
     this._resetListeners = new Set();
+    this._activeCheckers = new Set();
 
-    const markAway = () => {
-      if (!this.away) this.away = { wall: Date.now(), ct: this.ctx ? this.ctx.currentTime : 0 };
+    const markAway = (hidden = false) => {
+      if (!this.away) {
+        this.away = {
+          wall: Date.now(),
+          ct: this.ctx ? this.ctx.currentTime : 0,
+          outCt: this.ctx ? this._outputTime(this.ctx) : 0,
+          hidden: !!hidden,
+        };
+      } else if (hidden) {
+        this.away.hidden = true;
+      }
     };
 
     // После долгого сворачивания или смены звукового устройства WKWebView/WebView2 может оставить контекст
     // в «живом» состоянии без реального вывода звука — при возвращении проверяем, шли ли аудиочасы.
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) markAway();
+        if (document.hidden) markAway(true);
         else this.revive();
       });
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('blur', markAway);
+      window.addEventListener('blur', () => markAway(false));
       window.addEventListener('focus', () => {
         if (typeof document === 'undefined' || !document.hidden) this.revive();
+      });
+      window.addEventListener('kabinet:window-focus', (e) => {
+        const d = e && e.detail;
+        if (!d) return;
+        if (d.focused === false) markAway(!!d.minimized || (typeof document !== 'undefined' && document.hidden));
+        else if (d.focused === true && (typeof document === 'undefined' || !document.hidden)) this.revive();
       });
     }
     if (typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
       navigator.mediaDevices.addEventListener('devicechange', () => {
-        if (this.ctx) this._drop();
+        if (this.ctx) this._drop('devicechange');
       });
     }
   }
@@ -64,6 +82,28 @@ export class TypeSounds {
   onReset(fn) {
     if (typeof fn === 'function') this._resetListeners.add(fn);
     return () => this._resetListeners.delete(fn);
+  }
+
+  addActiveChecker(fn) {
+    if (typeof fn === 'function') this._activeCheckers.add(fn);
+    return () => this._activeCheckers.delete(fn);
+  }
+
+  _hasActiveStream() {
+    for (const fn of this._activeCheckers) {
+      try { if (fn()) return true; } catch { /* ignore */ }
+    }
+    return false;
+  }
+
+  _outputTime(ctx) {
+    if (!ctx || typeof ctx.getOutputTimestamp !== 'function') return 0;
+    try {
+      const ts = ctx.getOutputTimestamp();
+      return ts && typeof ts.contextTime === 'number' && ts.contextTime > 0 ? ts.contextTime : 0;
+    } catch {
+      return 0;
+    }
   }
 
   setProfile(name) {
@@ -79,17 +119,23 @@ export class TypeSounds {
     if (Object.hasOwn(this.keyBuf, kind)) this.keyBuf[kind] = items;
   }
 
-  /** Байты файла -> AudioBuffer. */
+  /** Байты файла -> AudioBuffer (без создания преждевременного AudioContext на старте). */
   async decode(data) {
-    const ctx = this._ensure();
+    const copy = () => (data instanceof ArrayBuffer ? data.slice(0) : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    const OAC = typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext);
+    if (OAC) {
+      try {
+        return await new OAC(1, 1, 44100).decodeAudioData(copy());
+      } catch { /* ниже запасной путь через рабочий AudioContext */ }
+    }
+    const ctx = this._ensure(0, false);
     if (!ctx) throw new Error('Звук недоступен.');
-    const bytes = data instanceof ArrayBuffer ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
-    return ctx.decodeAudioData(bytes);
+    return ctx.decodeAudioData(copy());
   }
 
   /** Контекст звука (создаётся при первом обращении, пытается «проснуться»). */
   getContext() {
-    return this._ensure();
+    return this._ensure(0, false);
   }
 
   setEnabled(on) {
@@ -103,6 +149,7 @@ export class TypeSounds {
 
   /** Короткая демонстрация для кнопки «Проверить звук». */
   test() {
+    this.warmUp(true);
     const seq = [['key', 0], ['key', 140], ['key', 270], ['space', 420], ['key', 560], ['backspace', 740], ['enter', 1000]];
     for (const [kind, ms] of seq) setTimeout(() => this.play(kind), ms);
   }
@@ -125,24 +172,37 @@ export class TypeSounds {
       ctx.addEventListener('statechange', () => {
         if (this.ctx !== ctx) return;
         if (ctx.state === 'closed' || ctx.state === 'interrupted') {
-          this._drop();
-        } else if (ctx.state === 'suspended' && this.wasRunning && !(typeof document !== 'undefined' && document.hidden)) {
-          this._resumeCtx();
+          this._drop('statechange');
+        } else if (ctx.state === 'running') {
+          this._flushPending(ctx);
         }
       });
     }
     return ctx;
   }
 
-  _resumeCtx() {
+  _flushPending(ctx) {
+    const p = this._pendingPlay;
+    if (!p || p.ctx !== ctx || this.ctx !== ctx || ctx.state !== 'running' || !this.enabled || this.volume <= 0) return;
+    this._pendingPlay = null;
+    if (performance.now() - p.at < 250) this._emit(ctx, p.kind);
+  }
+
+  _resumeCtx(fromGesture = false) {
     if (!this.ctx) return null;
-    if (this._resumePromise) return this._resumePromise;
+    if (this._resumePromise && (!fromGesture || this._lastResumeFromGesture)) return this._resumePromise;
+    this._lastResumeFromGesture = !!fromGesture;
     try {
-      const r = this.ctx.resume();
+      const ctx = this.ctx;
+      const r = ctx.resume();
       if (r && typeof r.then === 'function') {
-        const ctx = this.ctx;
         this._resumePromise = r.then(
-          () => { if (this.ctx === ctx) this._resumePromise = null; },
+          () => {
+            if (this.ctx === ctx) {
+              this._resumePromise = null;
+              if (ctx.state === 'running') this._flushPending(ctx);
+            }
+          },
           () => { if (this.ctx === ctx) this._resumePromise = null; },
         );
         return this._resumePromise;
@@ -151,35 +211,55 @@ export class TypeSounds {
     return null;
   }
 
-  _ensure(depth = 0) {
+  _rebind() {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || typeof ctx.suspend !== 'function') return;
+    try {
+      const r = ctx.suspend();
+      if (r && typeof r.then === 'function') {
+        r.then(() => {
+          if (this.ctx === ctx && ctx.state === 'suspended') return this._resumeCtx(false);
+        }).catch(() => {});
+      }
+    } catch { /* ignore */ }
+  }
+
+  _ensure(depth = 0, fromGesture = false) {
     if (!this.ctx && !this._createContext()) return null;
     const now = performance.now();
     const state = this.ctx.state;
     // После долгого сворачивания/сна звуковое устройство может уйти: контекст остаётся «suspended»,
     // «interrupted» или «closed» и сам не оживает. Пробуем resume с задержкой, при долгом зависании — строим заново.
     if (state === 'closed' || state === 'interrupted') {
-      this._drop();
-      return depth < 1 ? this._ensure(depth + 1) : null;
+      this._drop('dead');
+      return depth < 1 ? this._ensure(depth + 1, fromGesture) : null;
     }
     if (state === 'running') {
       this.wasRunning = true;
       this.stuckSince = 0;
       this.lastResumeAt = 0;
+      this._lastResumeFromGesture = false;
       this._resumePromise = null;
       // Контекст числится «running», но его часы стоят: звука нет (так «засыпает» звук в свёрнутом окне).
       // Проверяем замирание до обновления this.tick: настенное время ловит и сон/заморозку таймеров.
       const ct = this.ctx.currentTime;
+      const outCt = this._outputTime(this.ctx);
       const wallNow = Date.now();
       const perfDt = this.tick ? now - this.tick.at : 0;
       const wallDt = this.tick ? wallNow - this.tick.wall : 0;
       const span = Math.max(perfDt, wallDt);
-      if (this.tick && ((perfDt > 1200 || wallDt > 600) && (ct - this.tick.ct) * 1000 < span * 0.25)) {
-        this._note(`ctx stalled: ${((ct - this.tick.ct) * 1000).toFixed(0)} ms of ${span.toFixed(0)} ms`);
-        this._drop();
-        return depth < 1 ? this._ensure(depth + 1) : null;
+      if (this.tick && (perfDt > 1200 || wallDt > 600)) {
+        const ctStalled = (ct - this.tick.ct) * 1000 < span * 0.25;
+        const outStalled = outCt > 0 && this.tick.outCt > 0 && (outCt - this.tick.outCt) * 1000 < span * 0.25;
+        if (ctStalled || outStalled) {
+          this._note(`ctx stalled: ${((ct - this.tick.ct) * 1000).toFixed(0)} ms of ${span.toFixed(0)} ms (out ${outCt.toFixed(2)} vs ${this.tick.outCt.toFixed(2)})`);
+          this._drop('stalled');
+          return depth < 1 ? this._ensure(depth + 1, fromGesture) : null;
+        }
       }
       if (!this.tick || ct > this.tick.ct + 0.02) {
-        this.tick = { at: now, wall: wallNow, ct };
+        const prevOut = this.tick ? this.tick.outCt : 0;
+        this.tick = { at: now, wall: wallNow, ct, outCt: outCt > 0 ? outCt : prevOut };
       }
       return this.ctx;
     }
@@ -189,13 +269,13 @@ export class TypeSounds {
       this._note(`ctx not running: ${state}`);
     }
     if (now - this.stuckSince > 1500) {
-      this._drop();
-      return depth < 1 ? this._ensure(depth + 1) : null;
+      this._drop('stuck');
+      return depth < 1 ? this._ensure(depth + 1, fromGesture) : null;
     }
-    if (!this.lastResumeAt || now - this.lastResumeAt >= 250) {
+    if (!this.lastResumeAt || now - this.lastResumeAt >= 250 || (fromGesture && !this._lastResumeFromGesture)) {
       this.lastResumeAt = now;
       this._resumePromise = null;
-      this._resumeCtx();
+      this._resumeCtx(fromGesture);
     }
     return this.ctx;
   }
@@ -205,11 +285,13 @@ export class TypeSounds {
   }
 
   /** Забыть звуковой контекст: следующий звук создаст новый (буферы записей от контекста не зависят). */
-  _drop() {
+  _drop(reason = '') {
     const old = this.ctx;
-    this._note(`ctx recreated, was ${old ? old.state : 'none'}`);
+    const prefix = reason ? `ctx recreated (${reason})` : 'ctx recreated';
+    this._note(`${prefix}, was ${old ? old.state : 'none'}`);
     this.ctx = null; this.master = null; this.noise = null;
-    this.wasRunning = false; this.tick = null; this.stuckSince = 0; this.lastResumeAt = 0; this._resumePromise = null;
+    this.wasRunning = false; this.tick = null; this.stuckSince = 0; this.lastResumeAt = 0;
+    this._lastResumeFromGesture = false; this._resumePromise = null; this._pendingPlay = null;
     for (const fn of this._resetListeners) {
       try { fn(); } catch { /* ignore */ }
     }
@@ -219,34 +301,58 @@ export class TypeSounds {
   /** Подготовить звуковой контекст на жесте пользователя, не дожидаясь первого удара клавиши. */
   warmUp(force = false) {
     if (!force && !this.enabled) return null;
-    if (!this.ctx || this.ctx.state !== 'running') return this._ensure();
+    if (!this.ctx || this.ctx.state !== 'running') return this._ensure(0, true);
     return this.ctx;
   }
 
-  /** Окно снова на виду: пересоздаём контекст, только если он закрылся или его часы стояли во время сворачивания. */
+  /** Окно снова на виду: при простое сбрасываем контекст, при живом эмбиенте проверяем часы и переподключаем CoreAudio. */
   revive() {
     const away = this.away;
     this.away = null;
     this.tick = null;
     if (!this.ctx) return;
     if (this.ctx.state === 'closed' || this.ctx.state === 'interrupted') {
-      this._drop();
+      this._drop('revive-dead');
       return;
     }
-    const awayMs = away ? Date.now() - away.wall : 0;
-    if (this.ctx.state === 'running') {
-      if (away && awayMs > 500) {
+    if (!away) return;
+    const awayMs = Date.now() - away.wall;
+    const wasHidden = !!away.hidden;
+    const active = this._hasActiveStream();
+    const curOut = this._outputTime(this.ctx);
+
+    if (!active) {
+      if (wasHidden || awayMs >= 1500 || this.ctx.state !== 'running') {
+        this._drop(wasHidden ? 'revive-hidden' : 'revive-away');
+        return;
+      }
+      if (awayMs > 500) {
         const ctDeltaMs = (this.ctx.currentTime - away.ct) * 1000;
-        if (ctDeltaMs < awayMs * 0.25) {
-          this._drop();
+        const outDeltaMs = away.outCt > 0 && curOut > 0 ? (curOut - away.outCt) * 1000 : ctDeltaMs;
+        if (ctDeltaMs < awayMs * 0.25 || outDeltaMs < awayMs * 0.25) {
+          this._drop('revive-stalled');
           return;
         }
       }
-      this.tick = { at: performance.now(), wall: Date.now(), ct: this.ctx.currentTime };
-    } else if (awayMs > 500) {
-      this._drop();
+      this.tick = { at: performance.now(), wall: Date.now(), ct: this.ctx.currentTime, outCt: curOut };
+      return;
+    }
+
+    if (this.ctx.state === 'running') {
+      if (awayMs > 500) {
+        const ctDeltaMs = (this.ctx.currentTime - away.ct) * 1000;
+        const outDeltaMs = away.outCt > 0 && curOut > 0 ? (curOut - away.outCt) * 1000 : ctDeltaMs;
+        if (ctDeltaMs < awayMs * 0.25 || outDeltaMs < awayMs * 0.25) {
+          this._drop('revive-stalled');
+          return;
+        }
+      }
+      if (wasHidden) this._rebind();
+      this.tick = { at: performance.now(), wall: Date.now(), ct: this.ctx.currentTime, outCt: curOut };
+    } else if (wasHidden || awayMs > 500) {
+      this._drop('revive-suspended');
     } else {
-      this._resumeCtx();
+      this._resumeCtx(false);
     }
   }
 
@@ -275,20 +381,14 @@ export class TypeSounds {
     const now = performance.now();
     if (now - this.last < 18) return; // не чаще ~50 звуков в секунду
     this.last = now;
-    const ctx = this._ensure();
+    const ctx = this._ensure(0, true);
     if (!ctx) return;
     if (ctx.state === 'running') {
+      this._pendingPlay = null;
       this._emit(ctx, kind);
       return;
     }
-    const wait = this._resumePromise;
-    if (wait && typeof wait.then === 'function') {
-      wait.then(() => {
-        if (this.ctx === ctx && ctx.state === 'running' && this.enabled && this.volume > 0) {
-          this._emit(ctx, kind);
-        }
-      });
-    }
+    this._pendingPlay = { ctx, kind, at: now };
   }
 
   /**

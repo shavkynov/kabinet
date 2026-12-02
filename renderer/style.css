@@ -647,7 +647,9 @@ body.focus-mode .panel { display: none; }
 .side-foot.two { display: flex; justify-content: space-between; }
 
 .ch .mk { flex: none; width: 3px; align-self: stretch; border-radius: 2px; margin: -2px 0 -2px -4px; background: transparent; }
-.ch .ic { flex: none; width: 1.3em; text-align: center; }
+.ch .ic { flex: none; width: 1.3em; text-align: center; display: inline-flex; align-items: center; justify-content: center; }
+.custom-ic { width: 16px; height: 16px; object-fit: contain; display: inline-block; vertical-align: middle; border-radius: 3px; }
+.ic-inline { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
 .ch.card { align-items: center; }
 .ch.card .ic:empty::before { content: "·"; color: var(--muted); }
 
@@ -667,6 +669,7 @@ body.focus-mode .panel { display: none; }
 }
 .ctx-item:hover:not(:disabled) { background: var(--sel); }
 .ctx-item:disabled { color: var(--muted); opacity: .48; cursor: default; }
+.ctx-item-ic { display: inline-flex; align-items: center; justify-content: center; width: 16px; flex: none; }
 .ctx-mark { width: 14px; flex: none; text-align: center; color: var(--accent); }
 .ctx-mark.swatch { height: 10px; width: 10px; border-radius: 50%; margin: 0 2px; }
 .ctx-subwrap { position: relative; }
@@ -676,14 +679,27 @@ body.focus-mode .panel { display: none; }
 .ctx-sep { height: 1px; background: var(--line); margin: 5px 4px; }
 .ctx-icons-box { display: flex; flex-direction: column; width: 272px; }
 .ctx-icons { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 4px; max-height: 176px; overflow-y: auto; }
-.ctx-icon { background: none; border: none; padding: 4px 0; font-size: 17px; border-radius: 6px; line-height: 1.2; }
+.ctx-icon-wrap { position: relative; display: flex; }
+.ctx-icon { width: 100%; background: none; border: none; padding: 4px 0; font-size: 17px; border-radius: 6px; line-height: 1.2; display: inline-flex; align-items: center; justify-content: center; min-height: 28px; }
 .ctx-icon:hover { background: var(--sel); }
 .ctx-icon.current { outline: 1.5px solid var(--accent); }
-.ctx-icon-none {
-  width: 100%; background: none; border: none; border-top: 1px solid var(--line); color: var(--muted);
-  font-size: 12px; padding: 6px 5px; border-radius: 0 0 6px 6px;
+.ctx-icon-del {
+  position: absolute; top: -2px; right: -2px; width: 14px; height: 14px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line); background: var(--paper); color: var(--muted);
+  font-size: 10px; line-height: 1; display: flex; align-items: center; justify-content: center;
+  opacity: 0; transition: opacity .12s;
 }
-.ctx-icon-none:hover { background: var(--sel); color: var(--text); }
+.ctx-icon-wrap:hover .ctx-icon-del, .ctx-icon-del:focus-visible { opacity: 1; }
+.ctx-icon-del:hover { color: var(--danger); border-color: var(--danger); }
+body.mob .ctx-icon-del { opacity: .85; }
+.ctx-icon-foot { display: flex; align-items: center; border-top: 1px solid var(--line); }
+.ctx-icon-act, .ctx-icon-none {
+  background: none; border: none; color: var(--muted); font-size: 12px; padding: 6px 8px;
+}
+.ctx-icon-act { border-right: 1px solid var(--line); white-space: nowrap; }
+.ctx-icon-act:hover, .ctx-icon-none:hover { background: var(--sel); color: var(--text); }
+.ctx-icon-none { flex: 1; text-align: center; border-radius: 0 0 6px 0; }
+.ctx-icon-act:first-child { border-radius: 0 0 0 6px; }
 
 /* ---------- карточка в центре ---------- */
 
@@ -793,6 +809,10 @@ body.links-off .name-link { border-bottom: none; background: none; }
 .ctx-menu { max-height: 70vh; overflow-y: auto; }
 #cardPhoto { margin-bottom: 14px; }
 #cardImg { display: block; max-width: 100%; max-height: 260px; border-radius: 10px; margin-bottom: 8px; object-fit: contain; }
+.photo-missing {
+  max-width: 340px; padding: 12px 14px; margin-bottom: 8px;
+  border: 1px dashed var(--line); border-radius: 10px; font-size: 12px; color: var(--muted);
+}
 #cardPhoto .photo-actions { display: flex; gap: 6px; }
 
 

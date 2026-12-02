@@ -645,3 +645,33 @@ test('renameProject меняет только название: папка и г
   assert.throws(() => project.renameProject(dir, '   '));
   assert.equal(project.openProject(dir).name, 'Новое имя');
 });
+
+test('setCustomIcons, SVG-иконки и слияние customIcons через mergeMeta', () => {
+  const { mergeMeta } = require('../src/meta-merge');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kab-cicons-'));
+  const dir = path.join(tmp, 'p');
+  project.createProject(dir, 'Иконки');
+
+  const svgSrc = path.join(tmp, 'badge.svg');
+  fs.writeFileSync(svgSrc, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>');
+  assert.throws(() => project.addImage(dir, svgSrc), /Поддерживаются/);
+  const svgFile = project.addImage(dir, svgSrc, { allowSvg: true });
+  assert.match(svgFile, /\.svg$/);
+  assert.match(project.readImage(dir, svgFile), /^data:image\/svg\+xml;base64,/);
+
+  const imgIcon = `img:${svgFile}`;
+  const note = project.addItem(dir, 'note', null);
+  let v = project.setItemIcon(dir, 'note', note.id, imgIcon);
+  assert.equal(v.notes[0].icon, imgIcon);
+
+  v = project.setCustomIcons(dir, [imgIcon, '🐺', '🐺', 'invalid toolong custom string']);
+  assert.deepEqual(v.customIcons, [imgIcon, '🐺']);
+  assert.deepEqual(project.openProject(dir).customIcons, [imgIcon, '🐺']);
+
+  const mergedBuf = mergeMeta(
+    Buffer.from(JSON.stringify({ name: 'P', chapters: [], customIcons: ['🐺'] })),
+    Buffer.from(JSON.stringify({ name: 'P', chapters: [], customIcons: ['🐺', imgIcon, '🦊'] })),
+  );
+  assert.ok(mergedBuf);
+  assert.deepEqual(JSON.parse(mergedBuf.toString('utf8')).customIcons, ['🐺', imgIcon, '🦊']);
+});

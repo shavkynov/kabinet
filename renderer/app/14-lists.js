@@ -249,6 +249,8 @@ async function setIcon(kind, id, icon) {
   try {
     project = await api.setItemIcon(kind, id, icon);
     listCtl(kind).render();
+    if (kind === 'note') updateNoteTitle();
+    else refreshIndex();
   } catch (err) {
     showError(err.message);
   }

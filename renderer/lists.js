@@ -141,7 +141,8 @@ export function createList(opts) {
       if (!lead.textContent) lead.hidden = true;
     } else {
       lead.className = 'ic';
-      lead.textContent = item.icon || '';
+      if (opts.renderIcon) opts.renderIcon(lead, item.icon || '');
+      else lead.textContent = item.icon || '';
     }
 
     const title = document.createElement('span');

@@ -1,4 +1,5 @@
 // Простое контекстное меню (правый клик по строке списка) и выбор иконки.
+import { t } from './i18n.js';
 
 // Иконки для персонажей: люди, профессии и архетипы, существа, животные.
 export const ICONS_CHARACTER = [
@@ -50,6 +51,13 @@ export const ICONS_ITEM = [
   '🍎', '🍞', '🧀', '🍖', '🥃', '🍾', '🥂', '🍵',
   '🏆', '🏅', '🎫', '🆔', '💳', '🧾', '📎', '🖋️',
   '🌹', '🌿', '🍀', '🍂', '🔥', '💧', '⚡', '☠️',
+];
+
+// Иконки для заметок: метки, идеи, задачи, закладки.
+export const ICONS_NOTE = [
+  '📝', '📌', '💡', '🔖', '📎', '🗂️', '📋', '📅',
+  '⏰', '✅', '❓', '❗', '⭐', '🔥', '💬', '🎯',
+  '🧭', '🗺️', '🧩', '📚', '✏️', '🔍', '💭', '🏷️',
 ];
 
 let menuEl = null;
@@ -167,7 +175,14 @@ function makeItem(e) {
   const label = document.createElement('span');
   label.textContent = e.label;
   if (e.raw) label.setAttribute('translate', 'no');
-  btn.append(mark, label);
+  if (e.icon && e.renderIcon) {
+    const ic = document.createElement('span');
+    ic.className = 'ctx-item-ic';
+    e.renderIcon(ic, e.icon);
+    btn.append(mark, ic, label);
+  } else {
+    btn.append(mark, label);
+  }
 
   btn.addEventListener('click', () => {
     if (e.noClose) return;
@@ -188,37 +203,71 @@ function makeIconGrid(e) {
     b.type = 'button';
     const mine = !!(e.custom && e.custom.has(icon));
     b.className = 'ctx-icon' + (icon === e.current ? ' current' : '');
-    b.textContent = icon;
-    if (mine) b.title = 'Свой смайл. Shift + клик — убрать из набора';
+    if (e.renderIcon) e.renderIcon(b, icon);
+    else b.textContent = icon;
+    if (mine) b.title = t('Своя иконка. Shift + клик или × — убрать из набора');
     b.addEventListener('click', (ev) => {
       closeMenu();
       if (mine && ev.shiftKey && e.onRemove) { e.onRemove(icon); return; }
       e.onPick(icon);
     });
-    wrap.append(b);
+    if (mine && e.onRemove) {
+      const cell = document.createElement('div');
+      cell.className = 'ctx-icon-wrap';
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ctx-icon-del';
+      del.textContent = '×';
+      del.title = t('Убрать из набора');
+      del.setAttribute('aria-label', t('Убрать из набора'));
+      del.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeMenu();
+        e.onRemove(icon);
+      });
+      cell.append(b, del);
+      wrap.append(cell);
+    } else {
+      wrap.append(b);
+    }
   }
 
+  const foot = document.createElement('div');
+  foot.className = 'ctx-icon-foot';
   if (e.onAdd) {
     const add = document.createElement('button');
     add.type = 'button';
-    add.className = 'ctx-icon';
-    add.textContent = '＋';
-    add.title = 'Добавить свой смайл';
+    add.className = 'ctx-icon-act';
+    add.textContent = t('＋ Эмодзи');
+    add.title = t('Добавить свои эмодзи');
     add.addEventListener('click', () => {
       closeMenu();
       e.onAdd();
     });
-    wrap.append(add);
+    foot.append(add);
+  }
+  if (e.onAddFile) {
+    const addFile = document.createElement('button');
+    addFile.type = 'button';
+    addFile.className = 'ctx-icon-act';
+    addFile.textContent = t('＋ Файл');
+    addFile.title = t('Загрузить файл иконки (PNG, JPG, WebP, GIF, SVG)');
+    addFile.addEventListener('click', () => {
+      closeMenu();
+      e.onAddFile();
+    });
+    foot.append(addFile);
   }
 
   const none = document.createElement('button');
   none.type = 'button';
   none.className = 'ctx-icon-none';
-  none.textContent = 'Без иконки';
+  none.textContent = t('Без иконки');
   none.addEventListener('click', () => {
     closeMenu();
     e.onPick(null);
   });
-  box.append(wrap, none);
+  foot.append(none);
+  box.append(wrap, foot);
   return box;
 }

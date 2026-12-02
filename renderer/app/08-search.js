@@ -269,7 +269,7 @@ async function runSearch() {
     const title = document.createElement('span');
     title.className = 'sr-title';
     title.setAttribute('translate', 'no');
-    title.textContent = `${hit.icon ? `${hit.icon} ` : ''}${hit.title}`;
+    appendIconTitle(title, hit.icon, hit.title);
     const count = document.createElement('span');
     count.className = 'sr-count';
     count.textContent = hit.count ? n(hit.count) : 'в названии';
