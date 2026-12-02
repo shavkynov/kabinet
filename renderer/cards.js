@@ -29,6 +29,7 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
   let fieldOffset = 1; // сколько полей ввода стоит перед полями шаблона
   const photo = root.querySelector('#cardPhoto');
   const img = root.querySelector('#cardImg');
+  const missingEl = root.querySelector('#cardPhotoMissing');
   const pickBtn = root.querySelector('#cardPhotoPick');
   const clearBtn = root.querySelector('#cardPhotoClear');
   let imageToken = 0;
@@ -39,14 +40,20 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
     clearBtn.hidden = !file;
     pickBtn.textContent = file ? 'Заменить фото' : 'Добавить фото';
     photo.classList.toggle('has-image', !!file);
+    photo.classList.remove('is-missing');
+    if (missingEl) missingEl.hidden = true;
     img.hidden = !file;
     if (!file) { img.removeAttribute('src'); return; }
     try {
       const url = await getImageUrl(file);
       if (token === imageToken) img.src = url;
-    } catch (err) {
-      console.error('image:', err);
-      if (token === imageToken) img.hidden = true;
+    } catch {
+      if (token === imageToken) {
+        img.hidden = true;
+        img.removeAttribute('src');
+        if (missingEl) missingEl.hidden = false;
+        photo.classList.add('is-missing');
+      }
     }
   }
 

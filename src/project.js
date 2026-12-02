@@ -209,6 +209,8 @@ function loadMeta(dir) {
   // словарь проекта: пустой список остаётся (это «слов нет», а не «списка нет»), чтобы удаление слов дошло до других устройств
   if (Array.isArray(meta.words)) meta.words = dict.cleanWords(meta.words);
   else delete meta.words;
+  if (Array.isArray(meta.customIcons)) meta.customIcons = cleanCustomIcons(meta.customIcons);
+  else delete meta.customIcons;
   const deadline = cleanDeadline(meta.deadline);
   if (deadline) meta.deadline = deadline;
   else delete meta.deadline;
@@ -239,11 +241,29 @@ function cleanGoal(value) {
   return g >= 1 && g <= 1_000_000 ? g : null;
 }
 
-/** Иконка строки списка: короткая строка (обычно один эмодзи). */
+/** Иконка строки списка: короткий текст/эмодзи или ссылка на картинку в «Картинках» (`img:<имя>`). */
 function cleanIcon(value) {
   if (typeof value !== 'string') return null;
   const v = value.trim();
-  return v && v.length <= 16 ? v : null;
+  if (!v) return null;
+  if (v.startsWith('img:')) {
+    const file = v.slice(4);
+    return IMAGE_RE.test(file) ? `img:${file}` : null;
+  }
+  return v.length <= 16 ? v : null;
+}
+
+function cleanCustomIcons(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list) {
+    const icon = cleanIcon(raw);
+    if (icon && !out.includes(icon)) {
+      out.push(icon);
+      if (out.length >= 120) break;
+    }
+  }
+  return out;
 }
 
 /** Шаблон карточки: список названий полей. null, если пришло не то, что нужно. */
@@ -282,6 +302,7 @@ function view(dir, meta) {
     places: meta.places.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null })),
     items: meta.items.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null })),
     notes: meta.notes.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null })),
+    customIcons: Array.isArray(meta.customIcons) ? [...meta.customIcons] : [],
     templates: { character: [...meta.templates.character], place: [...meta.templates.place] },
     trash: meta.trash.slice().reverse().map((e) => ({
       tid: e.tid, kind: e.kind, id: e.id, title: e.title, icon: e.icon ?? null, deleted: e.deleted,
@@ -545,9 +566,11 @@ function itemIndex(meta, kind, id) {
 
 /** Приводит карточку к безопасному виду: ограничивает размеры, отбрасывает лишнее. */
 const IMAGE_DIR = 'Картинки';
-const IMAGE_RE = /^[a-z0-9]{6,32}\.(png|jpe?g|webp|gif)$/;
-const IMAGE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+const PHOTO_RE = /^[a-z0-9]{6,32}\.(png|jpe?g|webp|gif)$/;
+const IMAGE_RE = /^[a-z0-9]{6,32}\.(png|jpe?g|webp|gif|svg)$/;
+const IMAGE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml' };
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_ICON_BYTES = 2 * 1024 * 1024;
 
 function sanitizeCard(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Неверный формат карточки.');
@@ -564,7 +587,7 @@ function sanitizeCard(raw) {
   const ignore = Array.isArray(raw.ignore)
     ? [...new Set(raw.ignore.map((a) => str(a, 80).trim()).filter(Boolean))].slice(0, 100)
     : [];
-  const image = typeof raw.image === 'string' && IMAGE_RE.test(raw.image) ? raw.image : '';
+  const image = typeof raw.image === 'string' && PHOTO_RE.test(raw.image) ? raw.image : '';
   const card = { short: str(raw.short, SHORT_MAX), aliases, ignore, image, fields, protagonist: raw.protagonist === true };
   if (raw.inflect === false) card.inflect = false; // по умолчанию имя склоняется автоматически, в файле хранится только отказ
   return card;
@@ -633,6 +656,14 @@ function setItemIcon(dir, kind, id, icon) {
   const item = meta[kindOf(kind).list][i];
   if (clean) item.icon = clean;
   else delete item.icon;
+  saveMeta(dir, meta);
+  return view(dir, meta);
+}
+
+/** Набор своих иконок проекта (эмодзи и загруженные картинки `img:...`). */
+function setCustomIcons(dir, list) {
+  const meta = loadMeta(dir);
+  meta.customIcons = cleanCustomIcons(list);
   saveMeta(dir, meta);
   return view(dir, meta);
 }
@@ -834,11 +865,16 @@ function chapterTitle(dir, id) {
 }
 
 /** Копирует картинку в папку проекта «Картинки», возвращает новое имя файла. */
-function addImage(dir, srcPath) {
+function addImage(dir, srcPath, opts = {}) {
   const ext = path.extname(String(srcPath)).slice(1).toLowerCase();
-  if (!IMAGE_MIME[ext]) throw new Error('Поддерживаются картинки png, jpg, webp и gif.');
+  const allowSvg = !!(opts && opts.allowSvg);
+  const okExt = IMAGE_MIME[ext] && (allowSvg || ext !== 'svg');
+  if (!okExt) {
+    throw new Error(allowSvg ? 'Поддерживаются картинки png, jpg, webp, gif и svg.' : 'Поддерживаются картинки png, jpg, webp и gif.');
+  }
+  const limit = Number(opts && opts.maxBytes) > 0 ? Number(opts.maxBytes) : (allowSvg ? MAX_ICON_BYTES : MAX_IMAGE_BYTES);
   const size = fs.statSync(srcPath).size;
-  if (size > MAX_IMAGE_BYTES) throw new Error('Картинка слишком большая (больше 10 МБ).');
+  if (size > limit) throw new Error(limit <= MAX_ICON_BYTES ? 'Иконка слишком большая (больше 2 МБ).' : 'Картинка слишком большая (больше 10 МБ).');
   const folder = path.join(dir, IMAGE_DIR);
   fs.mkdirSync(folder, { recursive: true });
   const taken = new Set(fs.readdirSync(folder).map((f) => path.parse(f).name));
@@ -992,6 +1028,7 @@ module.exports = {
   renameProject,
   moveItem,
   setItemIcon,
+  setCustomIcons,
   deleteItem,
   itemTitle,
   readItem,

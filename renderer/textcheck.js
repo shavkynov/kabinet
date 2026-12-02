@@ -358,6 +358,8 @@ export function initTextCheck(ctx) {
     const kindsBox = $('#checkKindsBox');
     const ltHint = $('#checkLtHint');
     const offlineHint = $('#checkOfflineHint');
+    const commasRow = $('#checkOfflineCommasRow');
+    const commasBox = $('#setCheckOfflineCommas');
     if (modeRow) modeRow.hidden = !avail;
     const mode = avail && cfg.mode !== 'online' ? 'offline' : 'online';
     if (modeSel) modeSel.value = mode;
@@ -366,6 +368,8 @@ export function initTextCheck(ctx) {
     if (kindsBox) kindsBox.hidden = offline;
     if (ltHint) ltHint.hidden = offline;
     if (offlineHint) offlineHint.hidden = !offline;
+    if (commasRow) commasRow.hidden = !offline;
+    if (commasBox) commasBox.checked = !(cfg.disabledRules || []).includes('OFFLINE_RU_COMMA_BEFORE');
   }
 
   async function open() {
@@ -433,6 +437,21 @@ export function initTextCheck(ctx) {
       ctx.setStatus('ok', t('Исключения правил и согласие сброшены'));
     } catch (err) { ctx.showError(err.message); }
   });
+  if ($('#setCheckOfflineCommas')) {
+    $('#setCheckOfflineCommas').addEventListener('change', async (e) => {
+      const rule = 'OFFLINE_RU_COMMA_BEFORE';
+      const cur = new Set(cfg.disabledRules || []);
+      if (e.target.checked) cur.delete(rule);
+      else cur.add(rule);
+      try {
+        cfg = await api.setCheckConfig({ disabledRules: [...cur] });
+        syncModeUi();
+      } catch (err) {
+        ctx.showError(err.message);
+        syncModeUi();
+      }
+    });
+  }
 
   async function skipIssue(id) { dispatch({ remove: id }); }
 

@@ -566,10 +566,25 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             stats::summary(&dir, stats::SummaryIn { today: &arg_str(a, 0)?, today_words: &today_words, goal: v["projectGoal"].as_i64(), deadline: v["deadline"].as_str(), total })
         }
         "project:setAnalysisSkip" => store::set_analysis_skip(&current_dir(&state)?, a.get(0).unwrap_or(&Value::Null)),
+        "project:setCustomIcons" => store::set_custom_icons(&current_dir(&state)?, a.get(0).unwrap_or(&Value::Null)),
         "image:pick" => {
             let dir = current_dir(&state)?;
             let Some(f) = rfd::AsyncFileDialog::new().set_title("Выберите картинку").add_filter("Картинки", &["png", "jpg", "jpeg", "webp", "gif"]).pick_file().await else { return Ok(Value::Null) };
             Ok(json!(store::add_image(&dir, f.path())?))
+        }
+        "icon:pick" => {
+            let dir = current_dir(&state)?;
+            let Some(files) = rfd::AsyncFileDialog::new()
+                .set_title("Выберите иконки")
+                .add_filter("Иконки", &["png", "jpg", "jpeg", "webp", "gif", "svg"])
+                .pick_files()
+                .await else { return Ok(json!([])) };
+            let mut out = Vec::new();
+            for f in files.into_iter().take(20) {
+                let file = store::add_icon_image(&dir, f.path())?;
+                out.push(format!("img:{}", file));
+            }
+            Ok(json!(out))
         }
         "ctx:edit" => {
             let js = match arg_str(a, 0)?.as_str() {
@@ -991,15 +1006,24 @@ fn main() {
         })
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let st = window.app_handle().state::<AppState>();
-                if !st.closing.load(std::sync::atomic::Ordering::SeqCst) {
-                    // Закрываем только после подтверждения успешной записи из окна.
-                    api.prevent_close();
-                    let _ = window.emit("app:close-requested", ());
-                    return;
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let st = window.app_handle().state::<AppState>();
+                    if !st.closing.load(std::sync::atomic::Ordering::SeqCst) {
+                        // Закрываем только после подтверждения успешной записи из окна.
+                        api.prevent_close();
+                        let _ = window.emit("app:close-requested", ());
+                        return;
+                    }
+                    if let Some(d) = window.app_handle().try_state::<Arc<DavApi>>() { d.link.stop(); }
                 }
-                if let Some(d) = window.app_handle().try_state::<Arc<DavApi>>() { d.link.stop(); }
+                tauri::WindowEvent::Focused(focused) => {
+                    let _ = window.emit("app:window-focus", json!({
+                        "focused": focused,
+                        "minimized": window.is_minimized().unwrap_or(false),
+                    }));
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![call])

@@ -132,7 +132,21 @@ export function wireLinkHover({ dom, pop, scroller, getCard, getImageUrl, isEnab
     const card = getCard(el.dataset.kind, el.dataset.card);
     if (!card) return;
     const mine = ++token;
-    titleEl.textContent = `${card.icon ? `${card.icon} ` : ''}${card.title}`;
+    titleEl.textContent = '';
+    if (card.icon) {
+      if (card.icon.startsWith('img:')) {
+        const ic = document.createElement('img');
+        ic.className = 'custom-ic';
+        ic.alt = '';
+        titleEl.append(ic, ' ');
+        getImageUrl(card.icon.slice(4)).then((url) => {
+          if (mine === token && ic.isConnected) ic.src = url;
+        }).catch(() => { if (ic.isConnected) ic.remove(); });
+      } else {
+        titleEl.append(`${card.icon} `);
+      }
+    }
+    titleEl.append(document.createTextNode(card.title));
     textEl.textContent = card.short || t('Краткой справки пока нет.');
     textEl.setAttribute('translate', 'no');
     titleEl.setAttribute('translate', 'no');

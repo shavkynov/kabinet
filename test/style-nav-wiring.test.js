@@ -280,6 +280,179 @@ test('TypeSounds и Ambient восстанавливаются после про
   }
 });
 
+test('TypeSounds сбрасывает зомби-контекст CoreAudio после скрытия/простоя и декодирует через OfflineAudioContext', async () => {
+  const { TypeSounds } = await import('../renderer/sounds.js');
+  const { Ambient } = await import('../renderer/ambient.js');
+
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    performance: globalThis.performance,
+    CustomEvent: globalThis.CustomEvent,
+    now: Date.now,
+  };
+  let perfNow = 100;
+  let clockNow = 1000;
+  const contexts = [];
+  const offlineDecodes = [];
+  const docHandlers = {};
+  const winHandlers = {};
+
+  class FakeAudioContext {
+    constructor() {
+      this.sampleRate = 8000;
+      this.state = 'running';
+      this.currentTime = 0;
+      this.destination = {};
+      this.closed = false;
+      this.resumes = 0;
+      this.suspends = 0;
+      this.started = 0;
+      this.listeners = new Map();
+      contexts.push(this);
+    }
+    createGain() {
+      return {
+        context: this,
+        gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} },
+        connect() {}, disconnect() {},
+      };
+    }
+    createBuffer(_ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+    createBufferSource() {
+      const ctx = this;
+      return { buffer: null, loop: false, playbackRate: { value: 1 }, connect() {}, start() { ctx.started += 1; }, stop() {} };
+    }
+    createBiquadFilter() { return { type: '', frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, Q: { value: 1 }, gain: { value: 0 }, connect() {} }; }
+    createOscillator() {
+      const ctx = this;
+      return { type: '', frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, start() { ctx.started += 1; }, stop() {} };
+    }
+    suspend() { this.suspends += 1; this.state = 'suspended'; return Promise.resolve(); }
+    resume() { this.resumes += 1; this.state = 'running'; return Promise.resolve(); }
+    close() { this.closed = true; this.state = 'closed'; return Promise.resolve(); }
+    addEventListener(ev, fn) { this.listeners.set(ev, fn); }
+  }
+
+  class FakeOfflineAudioContext {
+    constructor(ch, len, rate) { offlineDecodes.push({ ch, len, rate }); }
+    decodeAudioData(buf) { return Promise.resolve({ byteLength: buf.byteLength, offline: true }); }
+  }
+
+  let snd = null;
+  let amb = null;
+  try {
+    Date.now = () => clockNow;
+    globalThis.performance = { now: () => perfNow };
+    globalThis.CustomEvent = class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } };
+    globalThis.document = {
+      hidden: false,
+      addEventListener(ev, fn) { (docHandlers[ev] ||= []).push(fn); },
+    };
+    globalThis.window = {
+      AudioContext: FakeAudioContext,
+      OfflineAudioContext: FakeOfflineAudioContext,
+      addEventListener(ev, fn) { (winHandlers[ev] ||= []).push(fn); },
+      dispatchEvent() {},
+    };
+
+    snd = new TypeSounds();
+    amb = new Ambient(snd);
+    snd.onReset(() => amb.reset());
+
+    // 5. decode() использует OfflineAudioContext на старте и не создаёт игровой snd.ctx
+    const decoded = await snd.decode(new Uint8Array([1, 2, 3, 4]));
+    assert.equal(decoded.offline, true);
+    assert.equal(offlineDecodes.length, 1);
+    assert.equal(snd.ctx, null);
+    assert.equal(contexts.length, 0);
+
+    // 1. Без эмбиента скрытие окна (visibilitychange) сбрасывает контекст даже за 200 мс и с тикающим currentTime
+    snd.play('key');
+    assert.equal(contexts.length, 1);
+    globalThis.document.hidden = true;
+    clockNow = 2000;
+    docHandlers.visibilitychange.forEach((fn) => fn());
+    globalThis.document.hidden = false;
+    clockNow = 2200;
+    contexts[0].currentTime = 0.2;
+    docHandlers.visibilitychange.forEach((fn) => fn());
+    assert.equal(contexts[0].closed, true);
+    assert.equal(snd.ctx, null);
+
+    // 2. Без эмбиента простой blur -> focus >= 1500 мс сбрасывает контекст даже с тикающим currentTime
+    perfNow = 300;
+    snd.play('key');
+    assert.equal(contexts.length, 2);
+    winHandlers.blur.forEach((fn) => fn());
+    clockNow = 4000;
+    contexts[1].currentTime = 1.8;
+    winHandlers.focus.forEach((fn) => fn());
+    assert.equal(contexts[1].closed, true);
+    assert.equal(snd.ctx, null);
+
+    // 3. При играющем эмбиенте скрытие -> возврат с тикающими часами делает suspend -> resume без закрытия
+    perfNow = 500;
+    amb.play('rain');
+    assert.equal(contexts.length, 3);
+    globalThis.document.hidden = true;
+    clockNow = 5000;
+    docHandlers.visibilitychange.forEach((fn) => fn());
+    globalThis.document.hidden = false;
+    clockNow = 8000;
+    contexts[2].currentTime = 3.0;
+    docHandlers.visibilitychange.forEach((fn) => fn());
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(contexts[2].closed, false);
+    assert.equal(contexts[2].suspends, 1);
+    assert.equal(contexts[2].resumes, 1);
+    assert.equal(amb.bus.context, contexts[2]);
+
+    // 6. kabinet:window-focus (минимизация -> фокус) сбрасывает простой без эмбиента
+    amb.stop();
+    winHandlers['kabinet:window-focus'].forEach((fn) => fn({ detail: { focused: false, minimized: true } }));
+    clockNow = 8200;
+    winHandlers['kabinet:window-focus'].forEach((fn) => fn({ detail: { focused: true, minimized: false } }));
+    assert.equal(contexts[2].closed, true);
+    assert.equal(snd.ctx, null);
+
+    // 4. Не-жестовый getContext() не троттлит последующий жестовый play() в пределах 250 мс
+    let manualResolve = null;
+    class SuspendedAudioContext extends FakeAudioContext {
+      constructor() { super(); this.state = 'suspended'; }
+      resume() {
+        this.resumes += 1;
+        return new Promise((res) => { manualResolve = () => { this.state = 'running'; res(); }; });
+      }
+    }
+    globalThis.window.AudioContext = SuspendedAudioContext;
+    perfNow = 1000;
+    snd.getContext();
+    assert.equal(contexts.length, 4);
+    assert.equal(contexts[3].resumes, 1);
+    perfNow = 1050; // спустя 50 мс (< 250 мс) — реальное нажатие клавиши
+    snd.play('key');
+    assert.equal(contexts[3].resumes, 2, 'жест пользователя должен сразу вызывать resume() после не-жестовой попытки');
+    // Поздний window-focus без предшествующего away не должен сбрасывать свежий suspended контекст
+    winHandlers['kabinet:window-focus'].forEach((fn) => fn({ detail: { focused: true, minimized: false } }));
+    assert.equal(contexts[3].closed, false, 'поздний focus без away не должен закрывать новый контекст');
+    assert.equal(snd.ctx, contexts[3]);
+    manualResolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.ok(contexts[3].started > 0);
+  } finally {
+    if (amb) amb.reset();
+    if (snd) snd._drop();
+    Date.now = prev.now;
+    if (prev.window === undefined) delete globalThis.window; else globalThis.window = prev.window;
+    if (prev.document === undefined) delete globalThis.document; else globalThis.document = prev.document;
+    if (prev.performance === undefined) delete globalThis.performance; else globalThis.performance = prev.performance;
+    if (prev.CustomEvent === undefined) delete globalThis.CustomEvent; else globalThis.CustomEvent = prev.CustomEvent;
+  }
+});
+
 test('Глобальный Escape в 25-sound.js не отсекается e.defaultPrevented (ProseMirror)', () => {
   const soundSrc = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '25-sound.js'), 'utf8');
   const m = /document\.addEventListener\('keydown',\s*\(e\)\s*=>\s*\{[\s\S]*?toggleFocusMode\(false\);\s*\}\s*\}\);/.exec(soundSrc);
@@ -312,4 +485,18 @@ test('Вторая панель (editor2) подключает SpellSkip, TypeAn
   assert.match(pane2, /HiddenMarks\.configure/);
   assert.match(pane2, /Typography\.configure/);
   assert.match(look, /for\s*\(const\s+ed\s+of\s+\[editor,\s*editor2\]\)\s*if\s*\(ed\)\s*refreshMarks\(ed\)/);
+});
+
+test('Иконки заметок, закреплённая панель добавления иконки и заглушка пропавшей картинки', () => {
+  const trash = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '15-trash.js'), 'utf8');
+  const menu = fs.readFileSync(path.join(ROOT, 'renderer', 'menu.js'), 'utf8');
+  const icons = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '38-icons.js'), 'utf8');
+  const cards = fs.readFileSync(path.join(ROOT, 'renderer', 'cards.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8');
+  assert.doesNotMatch(trash, /if\s*\(kind\s*!==\s*'note'\)/);
+  assert.match(menu, /ctx-icon-foot/);
+  assert.match(menu, /onAddFile/);
+  assert.match(icons, /parseIconBatch/);
+  assert.match(html, /id="cardPhotoMissing"/);
+  assert.match(cards, /cardPhotoMissing/);
 });

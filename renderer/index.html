@@ -132,6 +132,7 @@
           <div id="cardView" hidden>
             <div id="cardPhoto">
               <img id="cardImg" alt="" hidden>
+              <div id="cardPhotoMissing" class="photo-missing" hidden>Картинка не найдена в папке проекта. Вы можете заменить её или убрать.</div>
               <div class="photo-actions">
                 <button id="cardPhotoPick" type="button" class="secondary small">Добавить фото</button>
                 <button id="cardPhotoClear" type="button" class="secondary small" hidden>Убрать</button>
@@ -922,8 +923,9 @@
           <div class="row">
             <button id="btnCheckReset" type="button" class="secondary small">Сбросить исключения и согласие</button>
           </div>
+          <label id="checkOfflineCommasRow" class="row-check" hidden><input id="setCheckOfflineCommas" type="checkbox" checked> <span>Проверять пропущенные запятые</span></label>
           <p id="checkLtHint" class="hint">Правок сама программа не вносит: каждое замечание вы принимаете или пропускаете. Пунктуацию в русском проверяют правила LanguageTool, они находят не всё и иногда ошибаются, поэтому решение всегда за вами.</p>
-          <p id="checkOfflineHint" class="hint" hidden>Офлайн-проверка ищет опечатки, повторы слов, непарные скобки и кавычки, лишние или пропущенные пробелы у знаков препинания и явные пропуски запятых. Сложный синтаксис и стилистику проверяет LanguageTool в онлайн-режиме.</p>
+          <p id="checkOfflineHint" class="hint" hidden>Офлайн-проверка ищет опечатки, повторы слов, непарные скобки и кавычки, лишние или пропущенные пробелы у знаков препинания, внутри скобок/кавычек и у тире, а также явные пропуски запятых. Сложный синтаксис и стилистику проверяет LanguageTool в онлайн-режиме.</p>
         </details>
       </div>
     </div>

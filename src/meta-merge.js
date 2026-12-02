@@ -56,6 +56,23 @@ function mergeMeta(localBytes, remoteBytes) {
     if (extra.length) { out.trash = [...ours('trash'), ...extra]; changed = true; }
   }
 
+  if (Array.isArray(remote.customIcons)) {
+    const baseIcons = ours('customIcons');
+    const mergedIcons = [];
+    const seenIcons = new Set();
+    for (const ic of [...baseIcons, ...remote.customIcons]) {
+      const s = typeof ic === 'string' ? ic.trim() : '';
+      if (!s || seenIcons.has(s)) continue;
+      seenIcons.add(s);
+      mergedIcons.push(s);
+      if (mergedIcons.length >= 120) break;
+    }
+    if (mergedIcons.length > baseIcons.length || (!Array.isArray(local.customIcons) && mergedIcons.length > 0)) {
+      out.customIcons = mergedIcons;
+      changed = true;
+    }
+  }
+
   const text = changed ? Buffer.from(JSON.stringify(out, null, 2), 'utf8') : null;
   // слова словаря (добавленные на другом устройстве) сливаются тем же проходом
   return dict.mergeMetaWords(text || localBytes, remoteBytes) || text;

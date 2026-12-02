@@ -101,6 +101,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
     renameItem: (k, id, t) => call('item:rename', k, id, t),
     moveItem: (k, id, i) => call('item:move', k, id, i),
     setItemIcon: (k, id, i) => call('item:setIcon', k, id, i),
+    setCustomIcons: (list) => call('project:setCustomIcons', list),
     deleteItem: (k, id) => call('item:delete', k, id),
     restoreTrash: (t) => call('trash:restore', t),
     purgeTrash: (t) => call('trash:purge', t),
@@ -141,6 +142,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
     cardMentions: (kind, id) => call('cards:mentions', kind, id),
     readImage: (f) => call('image:read', f),
     pickImage: () => call('image:pick'),
+    pickIcons: () => call('icon:pick'),
     setTemplate: (k, n) => call('project:setTemplate', k, n),
     // Совместимый метод; безопасное закрытие использует асинхронный prepareClose и очередь записей.
     writeDocSync: (kind, id, text) => {
@@ -231,6 +233,9 @@ const { createCloseCoordinator } = require('./close-coordinator');
   // Rust не закрывает окно сразу: просит сначала дописать несохранённое, ждёт записи и только потом закрывает.
   if (listen) {
     listen('app:close-requested', () => closeGuard.close()).catch((error) => console.error('close listener:', error));
+    listen('app:window-focus', (e) => {
+      window.dispatchEvent(new CustomEvent('kabinet:window-focus', { detail: e && e.payload }));
+    }).catch(() => {});
   }
   const subscribe = (event) => (cb) => { if (listen) listen(event, (e) => {
     if (closeGuard.isClosing()) deferredEvents.push(() => cb(e.payload));
@@ -251,9 +256,9 @@ const { createCloseCoordinator } = require('./close-coordinator');
   const report = (m) => { if (sent < 30) { sent += 1; call('log:write', 'error', String(m).slice(0, 800)).catch(() => {}); } };
   window.addEventListener('error', (e) => report(`${e.message} (${String(e.filename || '').split('/').pop()}:${e.lineno})`));
   window.addEventListener('unhandledrejection', (e) => report(`promise: ${(e.reason && e.reason.stack) || e.reason}`));
-  // Диагностика звука (renderer/sounds.js): состояние звукового контекста пишется в журнал, до 10 раз за сеанс.
+  // Диагностика звука (renderer/sounds.js): состояние звукового контекста пишется в журнал, до 30 раз за сеанс.
   let soundNotes = 0;
-  window.addEventListener('kabinet:sound-note', (e) => { if (soundNotes < 10) { soundNotes += 1; call('log:write', 'info', `звук: ${String(e.detail).slice(0, 200)}`).catch(() => {}); } });
+  window.addEventListener('kabinet:sound-note', (e) => { if (soundNotes < 30) { soundNotes += 1; call('log:write', 'info', `звук: ${String(e.detail).slice(0, 200)}`).catch(() => {}); } });
   window.kabinet.onSetLang = subscribe('ui:setLang');
   window.kabinet.onCheckProgress = subscribe('check:progress');
   window.kabinet.onDavEvent = subscribe('dav:event');

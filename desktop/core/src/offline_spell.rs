@@ -906,7 +906,7 @@ fn is_close_wrap(c: char) -> bool {
     matches!(c, ')' | ']' | '»' | '”' | '"' | '\'')
 }
 
-fn check_paragraph_spacing_and_double_punct(para_idx: usize, para: &str, out: &mut Vec<Value>) {
+fn check_paragraph_spacing_and_double_punct(para_idx: usize, para: &str, lang: &str, out: &mut Vec<Value>) {
     let chars: Vec<(usize, usize, char)> = {
         let mut v = Vec::new();
         let mut u16 = 0usize;
@@ -920,6 +920,76 @@ fn check_paragraph_spacing_and_double_punct(para_idx: usize, para: &str, out: &m
     for i in 0..n {
         let (byte_i, u16_i, ch) = chars[i];
         let end_i = if i + 1 < n { chars[i + 1].0 } else { para.len() };
+
+        // Пробелы внутри скобок и кавычек: `( слово )`, `« слово »`, `[ слово ]`
+        if matches!(ch, '(' | '[' | '«' | '„') && i + 1 < n && is_horiz_space(chars[i + 1].2) {
+            let mut j = i + 1;
+            while j < n && is_horiz_space(chars[j].2) {
+                j += 1;
+            }
+            if j < n && !matches!(chars[j].2, ')' | ']' | '»' | '\n' | '\r') {
+                push_punct_issue(
+                    out,
+                    para_idx,
+                    u16_i,
+                    &para[byte_i..chars[j].0],
+                    "Пробел внутри",
+                    "Лишний пробел внутри скобок или кавычек.",
+                    "OFFLINE_PUNCT_SPACE_INSIDE",
+                    vec![ch.to_string()],
+                );
+            }
+        }
+        if matches!(ch, ')' | ']' | '»' | '”') && i > 0 && is_horiz_space(chars[i - 1].2) {
+            let mut sp = i - 1;
+            while sp > 0 && is_horiz_space(chars[sp - 1].2) {
+                sp -= 1;
+            }
+            if sp > 0 && !matches!(chars[sp - 1].2, '(' | '[' | '«' | '„' | ':' | ';' | '=') {
+                let (sp_byte, sp_u16, _) = chars[sp];
+                push_punct_issue(
+                    out,
+                    para_idx,
+                    sp_u16,
+                    &para[sp_byte..end_i],
+                    "Пробел внутри",
+                    "Лишний пробел внутри скобок или кавычек.",
+                    "OFFLINE_PUNCT_SPACE_INSIDE",
+                    vec![ch.to_string()],
+                );
+            }
+        }
+
+        // Пробелы у тире в русском тексте: `слово—слово`, `слово— слово`, `слово —слово`, `—Привет`
+        if ch == '—' && lang != "en" {
+            let prev_c = (i > 0).then(|| chars[i - 1].2);
+            let next_c = (i + 1 < n).then(|| chars[i + 1].2);
+            let prev_cyr = prev_c.is_some_and(is_cyrillic);
+            let next_cyr = next_c.is_some_and(is_cyrillic);
+            let prev_sp = prev_c.is_some_and(is_horiz_space);
+            let next_sp = next_c.is_some_and(is_horiz_space);
+            let repl = if prev_cyr && next_cyr {
+                Some(" — ")
+            } else if prev_cyr && next_sp {
+                Some(" —")
+            } else if (prev_sp || i == 0) && next_cyr {
+                Some("— ")
+            } else {
+                None
+            };
+            if let Some(r) = repl {
+                push_punct_issue(
+                    out,
+                    para_idx,
+                    u16_i,
+                    "—",
+                    "Пробел у тире",
+                    "Вокруг тире в русском тексте нужны пробелы.",
+                    "OFFLINE_DASH_SPACING",
+                    vec![r.to_string()],
+                );
+            }
+        }
 
         // Двойные знаки препинания: `..` (ровно две точки), `,,`, `;;`, `::`
         if ch == '.' && (i == 0 || chars[i - 1].2 != '.') {
@@ -1347,7 +1417,7 @@ impl OfflineSpell {
                 continue;
             }
             check_paragraph_punctuation(para_idx, para, lang, &mut open_guillemet, &mut out);
-            check_paragraph_spacing_and_double_punct(para_idx, para, &mut out);
+            check_paragraph_spacing_and_double_punct(para_idx, para, lang, &mut out);
 
             let toks = tokenize_paragraph(para);
             for w in 1..toks.len() {
@@ -1795,5 +1865,37 @@ mod tests {
             .map(|x| x["text"].as_str().unwrap())
             .collect();
         assert_eq!(en_unpaired, vec!["“"]);
+
+        // Пробелы внутри скобок/кавычек и вокруг русского тире (без ложных срабатываний на EN и числах)
+        let extra_paras = vec![
+            "( привет ) и « мир ».".to_string(),
+            "дом—мир и дом— мир и дом —мир.".to_string(),
+            "—Привет! И числа 10—20 и (текст).".to_string(),
+        ];
+        let extra = svc.check_paragraphs(&extra_paras, "ru", &custom, &cancel, &|_, _| {}).unwrap();
+        let extra_rules: Vec<(usize, &str, &str, &str)> = extra
+            .iter()
+            .filter(|x| matches!(x["ruleId"].as_str(), Some("OFFLINE_PUNCT_SPACE_INSIDE" | "OFFLINE_DASH_SPACING")))
+            .map(|x| (
+                x["para"].as_u64().unwrap() as usize,
+                x["ruleId"].as_str().unwrap(),
+                x["text"].as_str().unwrap(),
+                x["replacements"][0].as_str().unwrap(),
+            ))
+            .collect();
+        assert!(extra_rules.contains(&(0, "OFFLINE_PUNCT_SPACE_INSIDE", "( ", "(")), "got {:?}", extra_rules);
+        assert!(extra_rules.contains(&(0, "OFFLINE_PUNCT_SPACE_INSIDE", " )", ")")), "got {:?}", extra_rules);
+        assert!(extra_rules.contains(&(0, "OFFLINE_PUNCT_SPACE_INSIDE", "« ", "«")), "got {:?}", extra_rules);
+        assert!(extra_rules.contains(&(0, "OFFLINE_PUNCT_SPACE_INSIDE", " »", "»")), "got {:?}", extra_rules);
+        assert!(extra_rules.contains(&(1, "OFFLINE_DASH_SPACING", "—", " — ")), "got {:?}", extra_rules);
+        assert!(extra_rules.contains(&(1, "OFFLINE_DASH_SPACING", "—", " —")), "got {:?}", extra_rules);
+        assert!(extra_rules.contains(&(1, "OFFLINE_DASH_SPACING", "—", "— ")), "got {:?}", extra_rules);
+        assert!(extra_rules.contains(&(2, "OFFLINE_DASH_SPACING", "—", "— ")), "got {:?}", extra_rules);
+        assert_eq!(extra_rules.iter().filter(|x| x.0 == 2).count(), 1, "10—20 and (текст) must not trigger: {:?}", extra_rules);
+
+        let en_dash = svc
+            .check_paragraphs(&["Hello—world".to_string()], "en", &custom, &cancel, &|_, _| {})
+            .unwrap();
+        assert!(!en_dash.iter().any(|x| x["ruleId"] == json!("OFFLINE_DASH_SPACING")));
     }
 }
