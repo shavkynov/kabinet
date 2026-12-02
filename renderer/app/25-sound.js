@@ -95,13 +95,17 @@ function wireChips() {
   }
 
   // Будим звуковой контекст на любом жесте пользователя, в том числе после долгого сворачивания.
-  const wakeAudio = () => {
+  const wakeAudio = (ev) => {
+    if (ev && ev.type === 'keydown' && (ev.key === 'Shift' || ev.key === 'Control' || ev.key === 'Alt' || ev.key === 'Meta' || ev.key === 'CapsLock')) {
+      return;
+    }
     const needAudio = settings.soundOn || (settings.ambientOn && project);
     if (!needAudio) return;
     if (!sounds.ctx || sounds.ctx.state !== 'running') sounds.warmUp(true);
     if (ambientNeedsRestart && settings.ambientOn && project) applyAmbient();
   };
-  document.addEventListener('pointerdown', wakeAudio, true);
+  document.addEventListener('pointerup', wakeAudio, true);
+  document.addEventListener('click', wakeAudio, true);
   document.addEventListener('keydown', wakeAudio, true);
 }
 

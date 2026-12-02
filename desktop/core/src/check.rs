@@ -232,10 +232,11 @@ impl CheckApi {
     fn with_runtime_flags(&self, mut cfg: Map<String, Value>) -> Map<String, Value> {
         let avail = self.offline_available();
         let has_custom_server = !cfg.get("server").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty();
+        let has_consent = cfg.get("consent").and_then(|v| v.as_bool()) == Some(true);
         let mode = match cfg.get("mode").and_then(|v| v.as_str()) {
             Some("online") => "online",
             Some("offline") if avail => "offline",
-            _ => if avail && !has_custom_server { "offline" } else { "online" },
+            _ => if avail && !has_custom_server && !has_consent { "offline" } else { "online" },
         };
         cfg.insert("mode".into(), json!(mode));
         cfg.insert("offlineAvailable".into(), json!(avail));
@@ -464,9 +465,9 @@ mod tests {
         let data = tmpdir("chk-off-data");
         let dicts = tmpdir("chk-off-dicts");
         std::fs::write(dicts.join("ru.aff"), "SET UTF-8\n").unwrap();
-        std::fs::write(dicts.join("ru.dic"), "2\nпривет\nно\n").unwrap();
+        std::fs::write(dicts.join("ru.dic"), "3\nпривет\nно\nдом\n").unwrap();
 
-        let off = Arc::new(OfflineSpell::new(dicts));
+        let off = Arc::new(OfflineSpell::new(dicts.clone()));
         let api = CheckApi::with_offline(
             &data,
             Arc::new(|| Box::new(Fake { calls: AtomicUsize::new(0), bodies: Mutex::new(vec![]), fail_first_429: false }) as Box<dyn Http>),
@@ -523,12 +524,33 @@ mod tests {
 
         // В офлайн-режиме правило заглавной буквы не гасится старым hiddenKinds, но отключается через disabledRules
         api.call("setConfig", &[json!({ "mode": "offline", "hiddenKinds": ["typography"] })], None, &none).unwrap();
-        let cap_res = api.call("run", &[json!(["привет но."])], None, &none).unwrap();
+        let cap_res = api.call("run", &[json!(["привет дом."])], None, &none).unwrap();
         let cap_arr = cap_res.as_array().unwrap();
         assert_eq!(cap_arr.len(), 1);
         assert_eq!(cap_arr[0]["ruleId"], json!("OFFLINE_UPPERCASE_SENTENCE_START"));
         api.call("ignoreRule", &[json!("OFFLINE_UPPERCASE_SENTENCE_START")], None, &none).unwrap();
-        let cap_after = api.call("run", &[json!(["привет но."])], None, &none).unwrap();
+        let cap_after = api.call("run", &[json!(["привет дом."])], None, &none).unwrap();
         assert!(cap_after.as_array().unwrap().is_empty());
+
+        // Офлайн-пунктуация с запятой работает и может быть отключена по ruleId
+        let comma_res = api.call("run", &[json!(["Привет но."])], None, &none).unwrap();
+        let comma_arr = comma_res.as_array().unwrap();
+        assert_eq!(comma_arr.len(), 1);
+        assert_eq!(comma_arr[0]["ruleId"], json!("OFFLINE_RU_COMMA_BEFORE"));
+        api.call("ignoreRule", &[json!("OFFLINE_RU_COMMA_BEFORE")], None, &none).unwrap();
+        let comma_after = api.call("run", &[json!(["Привет но."])], None, &none).unwrap();
+        assert!(comma_after.as_array().unwrap().is_empty());
+
+        // Старый конфиг с consent: true без явного mode не должен молча переключаться в offline
+        let old_data = tmpdir("chk-old-consent");
+        std::fs::write(old_data.join("check.json"), r#"{"consent":true}"#).unwrap();
+        let off2 = Arc::new(OfflineSpell::new(dicts));
+        let old_api = CheckApi::with_offline(
+            &old_data,
+            Arc::new(|| Box::new(Fake { calls: AtomicUsize::new(0), bodies: Mutex::new(vec![]), fail_first_429: false }) as Box<dyn Http>),
+            off2,
+        );
+        let old_cfg = old_api.call("getConfig", &[], None, &none).unwrap();
+        assert_eq!(old_cfg["mode"], json!("online"));
     }
 }

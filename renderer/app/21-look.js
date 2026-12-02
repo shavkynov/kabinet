@@ -217,7 +217,7 @@ function applySettings() {
   if (editor && (settings.marks !== lastMarks || settings.marksSpaces !== lastMarksSpaces)) {
     lastMarks = settings.marks;
     lastMarksSpaces = settings.marksSpaces;
-    refreshMarks(editor);
+    for (const ed of [editor, editor2]) if (ed) refreshMarks(ed);
   }
   document.documentElement.setAttribute('spellcheck', settings.spellOn ? 'true' : 'false');
   document.body.classList.toggle('links-off', !settings.links);

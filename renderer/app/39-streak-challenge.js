@@ -13,6 +13,7 @@ const STREAK_WEEKDAYS = [
 
 let streakCache = null;
 let streakHitTimer = null;
+const wordTracker = createWordTracker();
 let challengeSession = null;
 let challengeTimer = null;
 let challengePrevFocus = false;
@@ -164,13 +165,16 @@ function commitStreakGoalInput() {
   refreshStreakBadge();
 }
 
-function onManualEditorInput({ delta, inserted, fromPane2 = false }) {
-  if (delta > 0 && project && (currentKind === 'chapter' || fromPane2)) {
-    addToday(delta);
+function onManualEditorInput({ docKey = '', before = 0, after = 0, delta = 0, inserted = false, isNonTyped = false, isHistory = false, fromPane2 = false }) {
+  const now = new Date();
+  const credit = trackDocDelta(wordTracker, writingDay(now), docKey, before, after, { isNonTyped, isHistory });
+  if (isNonTyped || isHistory) return;
+  if (credit > 0 && project && (currentKind === 'chapter' || fromPane2)) {
+    addToday(credit);
     refreshBar();
   }
-  if (delta > 0) {
-    const { state, reachedTodayNow } = recordTypedWords(readStreakState(), delta, new Date());
+  if (credit > 0) {
+    const { state, reachedTodayNow } = recordTypedWords(readStreakState(), credit, now);
     writeStreakState(state);
     refreshStreakBadge();
     if (reachedTodayNow && !isChallengeActive()) {

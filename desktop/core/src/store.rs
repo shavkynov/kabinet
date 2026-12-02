@@ -1398,7 +1398,9 @@ pub fn board_data(dir: &Path) -> R<Value> {
 /// Картинка карточки в виде data: URL (окно показывает её без доступа к файлам).
 pub fn read_image(dir: &Path, file: &str) -> R<Value> {
     if !is_image_name(file) { return Err("Неверное имя картинки.".into()); }
-    let bytes = fs::read(dir.join("Картинки").join(file)).map_err(|_| "Картинка не найдена.".to_string())?;
+    let bytes = fs::read(dir.join("Картинки").join(file))
+        .or_else(|_| fs::read(dir.join("Изображения").join(file)))
+        .map_err(|_| "Картинка не найдена.".to_string())?;
     let ext = file.rsplit('.').next().unwrap_or("png");
     let mime = match ext { "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif", _ => "image/png" };
     Ok(json!(format!("data:{};base64,{}", mime, base64(&bytes))))
@@ -1773,6 +1775,19 @@ mod meta_copy_collision_tests {
         assert!(d.exists(), "папка не переименована");
         assert!(rename_project(&d, "   ").is_err(), "пустое название не принимается");
         assert_eq!(open_project(&d).unwrap()["name"], json!("Новое имя"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn read_image_falls_back_to_legacy_folder() {
+        let d = std::env::temp_dir().join(format!("kab-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        create_project(&d, "Img", None).unwrap();
+        let legacy = d.join("Изображения");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("oldimg01.png"), b"\x89PNG").unwrap();
+        let data_url = read_image(&d, "oldimg01.png").unwrap();
+        assert!(data_url.as_str().unwrap().starts_with("data:image/png;base64,"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

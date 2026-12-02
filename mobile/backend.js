@@ -836,7 +836,7 @@ function createBackend(host, { session } = {}) {
     if (AUDIO_EXT.test(name) && fs.existsSync(target)) fs.unlinkSync(target);
     return true;
   });
-  handle('sounds:openFolder', () => { throw new Error('На телефоне своих звуков добавляют кнопкой «Добавить» у нужного варианта.'); });
+  handle('sounds:openFolder', () => { throw new Error('На телефоне свои звуки добавляют кнопкой «Добавить» у нужного варианта.'); });
 
   // ----- язык, версия -----
   handle('app:setLang', (lang) => {
@@ -999,7 +999,10 @@ function createBackend(host, { session } = {}) {
     if (cmd === 'paste') {
       try {
         const text = await navigator.clipboard.readText();
-        if (text) document.execCommand('insertText', false, text);
+        if (text) {
+          if (typeof window !== 'undefined') window.__kabinetNonTypedUntil = Date.now() + 250;
+          document.execCommand('insertText', false, text);
+        }
       } catch { /* буфер недоступен */ }
       return true;
     }

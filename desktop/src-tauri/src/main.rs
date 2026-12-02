@@ -178,6 +178,7 @@ fn mt(ru: &str) -> String {
         "Открыть папку копий" => "Open the backups folder",
         "Открыть проект…" => "Open project…",
         "Отменить" => "Undo",
+        "Переименовать проект…" => "Rename project…",
         "Повторить" => "Redo",
         "Поиск и замена…" => "Find and replace…",
         "Поиск по проекту…" => "Search project…",
@@ -577,7 +578,7 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
                 "selectAll" => "document.execCommand('selectAll')",
                 "undo" => "document.execCommand('undo')",
                 "redo" => "document.execCommand('redo')",
-                "paste" => "navigator.clipboard.readText().then(t=>document.execCommand('insertText',false,t)).catch(()=>{})",
+                "paste" => "navigator.clipboard.readText().then(t=>{if(t){window.__kabinetNonTypedUntil=Date.now()+250;document.execCommand('insertText',false,t);}}).catch(()=>{})",
                 _ => return Err("Неизвестная команда.".into()),
             };
             if let Some(w) = app.get_webview_window("main") { let _ = w.eval(js); }
@@ -615,7 +616,7 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
         }
         "ctx:replaceMisspelling" => {
             let word = serde_json::to_string(&arg_str(a, 0)?).map_err(|e| e.to_string())?;
-            if let Some(w) = app.get_webview_window("main") { let _ = w.eval(format!("document.execCommand('insertText',false,{})", word)); }
+            if let Some(w) = app.get_webview_window("main") { let _ = w.eval(format!("window.__kabinetNonTypedUntil=Date.now()+250;document.execCommand('insertText',false,{})", word)); }
             Ok(json!(true))
         }
         "ctx:webSearch" => {

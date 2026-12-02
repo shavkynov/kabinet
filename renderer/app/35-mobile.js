@@ -106,12 +106,13 @@ function wireMobileKeys() {
     switch (bt.dataset.k) {
       case 'italic': c.toggleItalic().run(); break;
       case 'bold': c.toggleBold().run(); break;
-      case 'dash': c.insertContent('—').run(); break;
+      case 'dash': c.command(({ tr }) => { tr.setMeta('kabinetNonTyped', true); return true; }).insertContent('—').run(); break;
       case 'undo': c.undo().run(); break;
       case 'redo': c.redo().run(); break;
       case 'hide': if (document.activeElement) document.activeElement.blur(); break;
       case 'quotes': {
         const { from, to } = editor.state.selection;
+        c.command(({ tr }) => { tr.setMeta('kabinetNonTyped', true); return true; });
         if (from === to) { c.insertContent('«»').run(); editor.commands.setTextSelection(from + 1); }
         else c.insertContentAt(to, '»').insertContentAt(from, '«').run();
         break;
