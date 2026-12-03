@@ -303,30 +303,42 @@ test('TypeSounds сбрасывает зомби-контекст CoreAudio по
       this.sampleRate = 8000;
       this.state = 'running';
       this.currentTime = 0;
+      this.outputCt = 0;
       this.destination = {};
       this.closed = false;
       this.resumes = 0;
       this.suspends = 0;
       this.started = 0;
+      this.disconnected = 0;
+      this.nodes = [];
       this.listeners = new Map();
       contexts.push(this);
     }
+    getOutputTimestamp() { return { contextTime: this.outputCt, performanceTime: 0 }; }
     createGain() {
+      const ctx = this;
       return {
         context: this,
         gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} },
-        connect() {}, disconnect() {},
+        connect() {}, disconnect() { ctx.disconnected += 1; },
       };
     }
     createBuffer(_ch, len) { return { getChannelData: () => new Float32Array(len) }; }
     createBufferSource() {
       const ctx = this;
-      return { buffer: null, loop: false, playbackRate: { value: 1 }, connect() {}, start() { ctx.started += 1; }, stop() {} };
+      const node = { buffer: null, loop: false, playbackRate: { value: 1 }, connect() {}, disconnect() { ctx.disconnected += 1; }, start() { ctx.started += 1; }, stop() {}, onended: null };
+      ctx.nodes.push(node);
+      return node;
     }
-    createBiquadFilter() { return { type: '', frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, Q: { value: 1 }, gain: { value: 0 }, connect() {} }; }
+    createBiquadFilter() {
+      const ctx = this;
+      return { type: '', frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, Q: { value: 1 }, gain: { value: 0 }, connect() {}, disconnect() { ctx.disconnected += 1; } };
+    }
     createOscillator() {
       const ctx = this;
-      return { type: '', frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, start() { ctx.started += 1; }, stop() {} };
+      const node = { type: '', frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() { ctx.disconnected += 1; }, start() { ctx.started += 1; }, stop() {}, onended: null };
+      ctx.nodes.push(node);
+      return node;
     }
     suspend() { this.suspends += 1; this.state = 'suspended'; return Promise.resolve(); }
     resume() { this.resumes += 1; this.state = 'running'; return Promise.resolve(); }
@@ -442,6 +454,70 @@ test('TypeSounds сбрасывает зомби-контекст CoreAudio по
     await Promise.resolve();
     await Promise.resolve();
     assert.ok(contexts[3].started > 0);
+
+    // 7. Простой >= 45 000 мс в открытом активном окне без эмбиента сбрасывает контекст
+    globalThis.window.AudioContext = FakeAudioContext;
+    snd._drop();
+    perfNow = 2000;
+    clockNow = 10000;
+    snd.play('key');
+    const cIdle = contexts.at(-1);
+    cIdle.currentTime = 1.0;
+    cIdle.outputCt = 1.0;
+    perfNow = 2100;
+    clockNow = 10100;
+    snd.play('key');
+    assert.equal(cIdle.closed, false);
+
+    perfNow = 50000;
+    clockNow = 58000;
+    cIdle.currentTime = 49.0;
+    cIdle.outputCt = 49.0;
+    snd.play('key');
+    assert.equal(cIdle.closed, true, 'простой >= 45 с без эмбиента должен сбрасывать активный контекст');
+    const cOut = contexts.at(-1);
+    assert.notEqual(cOut, cIdle);
+
+    // 8. Падение getOutputTimestamp().contextTime с > 0 до 0 сбрасывает контекст как зависший
+    cOut.currentTime = 0.5;
+    cOut.outputCt = 1.5;
+    perfNow = 50100;
+    clockNow = 58100;
+    snd.play('key');
+    perfNow = 50800;
+    clockNow = 58800;
+    cOut.currentTime = 1.2;
+    cOut.outputCt = 0;
+    snd.play('key');
+    assert.equal(cOut.closed, true, 'обнуление getOutputTimestamp после > 0 должно сбрасывать контекст');
+    const cAir = contexts.at(-1);
+    assert.notEqual(cAir, cOut);
+
+    // 9. Короткий blur -> focus (300 мс, переключение AirPods / Пункта управления) сбрасывает холостой контекст
+    winHandlers.blur.forEach((fn) => fn());
+    clockNow = 59100;
+    cAir.currentTime = 0.3;
+    winHandlers.focus.forEach((fn) => fn());
+    assert.equal(cAir.closed, true, 'короткое переключение фокуса >= 250 мс без эмбиента должно сбрасывать контекст');
+
+    // 10. Кнопка «Проверить звук» (test) работает даже при выключенных клавишах, а узлы вызывают disconnect() по onended
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = [];
+    globalThis.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+    try {
+      snd.setEnabled(false);
+      snd.setVolume(0.5);
+      perfNow = 60000;
+      snd.test();
+      assert.ok(timers.length > 0);
+      timers[0]();
+      const cTest = contexts.at(-1);
+      assert.ok(cTest.started > 0, 'test() должен звучать даже при выключенных звуках клавиш');
+      for (const n of cTest.nodes) if (typeof n.onended === 'function') n.onended();
+      assert.ok(cTest.disconnected > 0, 'отработавшие узлы должны освобождаться через disconnect()');
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
   } finally {
     if (amb) amb.reset();
     if (snd) snd._drop();
@@ -490,7 +566,7 @@ test('Вторая панель (editor2) подключает SpellSkip, TypeAn
 test('Иконки заметок, закреплённая панель добавления иконки и заглушка пропавшей картинки', () => {
   const trash = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '15-trash.js'), 'utf8');
   const menu = fs.readFileSync(path.join(ROOT, 'renderer', 'menu.js'), 'utf8');
-  const icons = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '38-icons.js'), 'utf8');
+  const icons = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '11-icons.js'), 'utf8');
   const cards = fs.readFileSync(path.join(ROOT, 'renderer', 'cards.js'), 'utf8');
   const html = fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8');
   assert.doesNotMatch(trash, /if\s*\(kind\s*!==\s*'note'\)/);
@@ -499,4 +575,32 @@ test('Иконки заметок, закреплённая панель доб�
   assert.match(icons, /parseIconBatch/);
   assert.match(html, /id="cardPhotoMissing"/);
   assert.match(cards, /cardPhotoMissing/);
+});
+
+test('renderer/app: последовательная нумерация 00..40, финал 99-boot.js и запуск init() после всех констант', () => {
+  const parts = fs.readdirSync(path.join(ROOT, 'renderer', 'app'))
+    .filter((f) => f.endsWith('.js'))
+    .sort();
+  for (const f of parts) assert.match(f, /^\d\d-.+\.js$/, `ожидался префикс NN- у ${f}`);
+  const prefixes = parts.map((f) => f.slice(0, 2));
+  assert.equal(new Set(prefixes).size, prefixes.length, `дублирующиеся префиксы в renderer/app: ${prefixes.join(', ')}`);
+  assert.equal(parts.at(-1), '99-boot.js');
+  const bodyPrefixes = prefixes.slice(0, -1).map(Number);
+  assert.deepEqual(bodyPrefixes, Array.from({ length: 41 }, (_, i) => i), 'ожидались последовательные префиксы 00..40');
+
+  const { buildApp } = require('../scripts/concat');
+  const appGenPath = buildApp();
+  const bundled = fs.readFileSync(appGenPath, 'utf8');
+  const initIdx = bundled.lastIndexOf('\ninit();\n');
+  assert.ok(initIdx > 0, 'финальный вызов init() должен присутствовать в renderer/app.gen.js');
+  for (const decl of [
+    'const SEC_KEY =',
+    'const STREAK_STORAGE_KEY =',
+    'const ICON_IMG_RE =',
+    'const KEY_KINDS =',
+    'const SHADOW_CATEGORIES =',
+  ]) {
+    const pos = bundled.indexOf(decl);
+    assert.ok(pos > 0 && pos < initIdx, `объявление «${decl}» должно выполняться до init()`);
+  }
 });

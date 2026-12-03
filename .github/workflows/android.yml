@@ -21,85 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v5
+      - uses: ./.github/actions/build-android
         with:
-          node-version: 22
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Зависимости
-        run: |
-          npm ci --ignore-scripts
-          cd mobile && npm install
-
-      - name: Тесты (прерывают сборку, если что-то сломано)
-        run: |
-          npm test
-          node mobile/test/run-smoke.js
-
-      - name: Сборка интерфейса для Android
-        run: node mobile/build.js
-
-      # Ключ подписи хранится в Secrets репозитория, а не в коде:
-      #   KABINET_KEYSTORE_BASE64  файл ключа в base64 (base64 -w0 kabinet-release.keystore)
-      #   KABINET_KEYSTORE_PASSWORD, KABINET_KEY_ALIAS (необязательно), KABINET_KEY_PASSWORD (необязательно)
-      # Без них APK подпишется отладочным ключом и не встанет поверх уже установленной боевой версии.
-      - name: Ключ подписи
-        env:
-          KS_B64: ${{ secrets.KABINET_KEYSTORE_BASE64 }}
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/kabinet-release.keystore"
-            echo "KABINET_KEYSTORE=$RUNNER_TEMP/kabinet-release.keystore" >> "$GITHUB_ENV"
-          elif [ -n "$RELEASE_TAG" ] || [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            echo "::error::Секрет KABINET_KEYSTORE_BASE64 не задан: APK с отладочной подписью в выпуск не попадёт (он не обновит установленную версию)."
-            exit 1
-          else
-            echo "::warning::Секрет KABINET_KEYSTORE_BASE64 не задан: APK будет подписан отладочным ключом."
-          fi
-
-      - name: Проект Android (значки, подпись, плагин клавиатуры)
-        env:
-          KABINET_KEYSTORE_PASSWORD: ${{ secrets.KABINET_KEYSTORE_PASSWORD }}
-          KABINET_KEY_ALIAS: ${{ secrets.KABINET_KEY_ALIAS }}
-          KABINET_KEY_PASSWORD: ${{ secrets.KABINET_KEY_PASSWORD }}
-        run: node mobile/android-setup.js
-
-      - name: APK
-        working-directory: mobile/android
-        run: ./gradlew assembleRelease --no-daemon
-
-      - name: Проверить подпись
-        env:
-          EXPECTED_CERT_SHA256: 8703ed4e9f4cd67775750fa7ef56efee515b441aa279ce478d0ca73dd851bf96
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-          APK=$(ls mobile/android/app/build/outputs/apk/release/*.apk | head -n1)
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SIGNER=$(ls -d "$SDK"/build-tools/*/apksigner | sort -V | tail -n1)
-          "$SIGNER" verify --print-certs "$APK" > signer.txt
-          grep -v '^WARNING: META-INF' signer.txt || true
-          ACTUAL=$(grep -m1 'certificate SHA-256 digest:' signer.txt | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'A-F' 'a-f' || true)
-          if [ -z "$ACTUAL" ]; then
-            echo "::error::Не удалось прочитать отпечаток подписи APK."
-            exit 1
-          fi
-          echo "Отпечаток подписи APK: $ACTUAL"
-          if { [ -n "$RELEASE_TAG" ] || [ "${GITHUB_REF_TYPE}" = "tag" ]; } && [ "$ACTUAL" != "$EXPECTED_CERT_SHA256" ]; then
-            echo "::error::APK подписан не рабочим ключом (ожидался $EXPECTED_CERT_SHA256). В выпуск он не попадёт."
-            exit 1
-          fi
-
-      - name: Переименовать
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          mkdir -p out
-          cp mobile/android/app/build/outputs/apk/release/*.apk "out/Kabinet-${VERSION}-android.apk"
+          publish: ${{ (inputs.tag != '' || github.ref_type == 'tag') && 'true' || 'false' }}
+          run_root_tests: 'true'
+          keystore_b64: ${{ secrets.KABINET_KEYSTORE_BASE64 }}
+          keystore_password: ${{ secrets.KABINET_KEYSTORE_PASSWORD }}
+          key_alias: ${{ secrets.KABINET_KEY_ALIAS }}
+          key_password: ${{ secrets.KABINET_KEY_PASSWORD }}
 
       - uses: actions/upload-artifact@v4
         with:

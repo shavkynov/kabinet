@@ -1,0 +1,118 @@
+name: 'Сборка и подпись Android APK'
+description: 'Устанавливает зависимости, собирает интерфейс, подписывает APK и проверяет отпечаток сертификата'
+
+inputs:
+  publish:
+    description: 'Публикуется ли релиз (требуется боевой ключ подписи)'
+    required: true
+  keystore_b64:
+    description: 'Base64 боевого keystore'
+    required: false
+    default: ''
+  keystore_password:
+    description: 'Пароль keystore'
+    required: false
+    default: ''
+  key_alias:
+    description: 'Алиас ключа'
+    required: false
+    default: ''
+  key_password:
+    description: 'Пароль ключа'
+    required: false
+    default: ''
+  run_root_tests:
+    description: 'Запускать ли корневой npm test перед mobile smoke'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - uses: actions/setup-node@v5
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: |
+          package-lock.json
+          mobile/package-lock.json
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Зависимости
+      shell: bash
+      run: |
+        npm ci --ignore-scripts
+        npm --prefix mobile ci
+
+    - name: Проверка мобильной части
+      shell: bash
+      run: |
+        if [ "${{ inputs.run_root_tests }}" = "true" ]; then
+          npm test
+        fi
+        node mobile/test/run-smoke.js
+
+    - name: Сборка интерфейса для Android
+      shell: bash
+      run: node mobile/build.js
+
+    - name: Ключ подписи
+      shell: bash
+      env:
+        KS_B64: ${{ inputs.keystore_b64 }}
+      run: |
+        if [ -n "$KS_B64" ]; then
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/kabinet-release.keystore"
+          echo "KABINET_KEYSTORE=$RUNNER_TEMP/kabinet-release.keystore" >> "$GITHUB_ENV"
+        elif [ "${{ inputs.publish }}" = "true" ]; then
+          echo "::error::Секрет KABINET_KEYSTORE_BASE64 не задан: выпуск с отладочной подписью запрещён."
+          exit 1
+        else
+          echo "::warning::Секрет KABINET_KEYSTORE_BASE64 не задан: APK будет подписан отладочным ключом."
+        fi
+
+    - name: Проект Android (значки, подпись, плагины)
+      shell: bash
+      env:
+        KABINET_KEYSTORE_PASSWORD: ${{ inputs.keystore_password }}
+        KABINET_KEY_ALIAS: ${{ inputs.key_alias }}
+        KABINET_KEY_PASSWORD: ${{ inputs.key_password }}
+      run: node mobile/android-setup.js
+
+    - name: APK
+      shell: bash
+      working-directory: mobile/android
+      run: ./gradlew assembleRelease --no-daemon
+
+    - name: Проверить подпись
+      shell: bash
+      env:
+        EXPECTED_CERT_SHA256: 8703ed4e9f4cd67775750fa7ef56efee515b441aa279ce478d0ca73dd851bf96
+      run: |
+        set -euo pipefail
+        APK=$(ls mobile/android/app/build/outputs/apk/release/*.apk | head -n1)
+        SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        SIGNER=$(ls -d "$SDK"/build-tools/*/apksigner | sort -V | tail -n1)
+        "$SIGNER" verify --print-certs "$APK" > signer.txt
+        grep -v '^WARNING: META-INF' signer.txt || true
+        ACTUAL=$(grep -m1 'certificate SHA-256 digest:' signer.txt | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'A-F' 'a-f' || true)
+        if [ -z "$ACTUAL" ]; then
+          echo "::error::Не удалось прочитать отпечаток подписи APK."
+          exit 1
+        fi
+        echo "Отпечаток подписи APK: $ACTUAL"
+        if [ "${{ inputs.publish }}" = "true" ] && [ "$ACTUAL" != "$EXPECTED_CERT_SHA256" ]; then
+          echo "::error::APK подписан не рабочим ключом (ожидался $EXPECTED_CERT_SHA256). В выпуск он не попадёт."
+          exit 1
+        fi
+
+    - name: Переименовать
+      shell: bash
+      run: |
+        VERSION=$(node -p "require('./package.json').version")
+        mkdir -p out
+        cp mobile/android/app/build/outputs/apk/release/*.apk "out/Kabinet-${VERSION}-android.apk"

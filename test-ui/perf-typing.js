@@ -5,7 +5,13 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch {
+  console.error('Для UI-проверки нужен Playwright: npm i --no-save playwright && npx playwright install chromium');
+  process.exit(1);
+}
 
 const root = path.join(__dirname, '..', 'desktop', 'dist'); // тот же интерфейс и мост, что в установщике
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };

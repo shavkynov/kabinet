@@ -8,7 +8,7 @@ const DEFAULT_SETTINGS = {
   paraFocus: false, // приглушать соседние абзацы, оставляя ярким текущий
   marks: false,       // показ скрытых символов (¶, неразрывные пробелы, табуляции)
   marksSpaces: false, // ...и обычных пробелов
-  customIcons: [], // свои смайлы для карточек (дополняют набор из menu.js)
+  customIcons: [], // резерв миграции старых версий (актуальный набор хранится в project.customIcons)
   searchEngine: LANG === 'en' ? 'google' : 'yandex', // «Искать в интернете» в меню правой кнопки
   typeAnim: true,   // плавное появление набираемых букв
   chromeFade: true, // кнопки по краям окна гаснут, пока печатаете
@@ -100,7 +100,7 @@ function loadSettings() {
     if (typeof raw.typeAnim === 'boolean') s.typeAnim = raw.typeAnim;
     if (typeof raw.chromeFade === 'boolean') s.chromeFade = raw.chromeFade;
     if (isEngine(raw.searchEngine)) s.searchEngine = raw.searchEngine;
-    if (Array.isArray(raw.customIcons)) s.customIcons = cleanIconList(raw.customIcons);
+    if (Array.isArray(raw.customIcons)) s.customIcons = cleanIconList(raw.customIcons); // резерв миграции старых настроек
     if (typeof raw.marks === 'boolean') s.marks = raw.marks;
     if (typeof raw.marksSpaces === 'boolean') s.marksSpaces = raw.marksSpaces;
     if (typeof raw.typoNbsp === 'boolean') s.typoNbsp = raw.typoNbsp;

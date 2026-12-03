@@ -196,6 +196,11 @@ export class Ambient {
     src.connect(f);
     f.connect(g);
     g.connect(out);
+    src.onended = () => {
+      try { src.disconnect(); } catch { /* ignore */ }
+      try { f.disconnect(); } catch { /* ignore */ }
+      try { g.disconnect(); } catch { /* ignore */ }
+    };
     src.start(t, Math.random() * (SECONDS - 1), dur + 0.02);
   }
 

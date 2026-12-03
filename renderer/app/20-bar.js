@@ -6,12 +6,20 @@ function todayStamp() {
   return writingDay();
 }
 
+let todayCache = null;
+
 function readToday() {
+  const stamp = todayStamp();
+  if (todayCache && todayCache.date === stamp) return todayCache;
   try {
     const raw = JSON.parse(localStorage.getItem('kabinet.today') || '{}');
-    if (raw.date === todayStamp() && raw.by && typeof raw.by === 'object') return { date: raw.date, by: raw.by };
+    if (raw.date === stamp && raw.by && typeof raw.by === 'object') {
+      todayCache = { date: raw.date, by: raw.by };
+      return todayCache;
+    }
   } catch { /* начнём заново */ }
-  return { date: todayStamp(), by: {} };
+  todayCache = { date: stamp, by: {} };
+  return todayCache;
 }
 
 function todayWords() {
@@ -23,6 +31,7 @@ function addToday(n) {
   if (!project || n <= 0) return;
   const t = readToday();
   t.by[project.name] = (Number(t.by[project.name]) || 0) + n;
+  todayCache = t;
   try { localStorage.setItem('kabinet.today', JSON.stringify(t)); } catch { /* ignore */ }
   scheduleDayStat();
 }

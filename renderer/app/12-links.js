@@ -280,7 +280,14 @@ function playKeySound(e, force) {
 }
 
 function getMarkdown() {
-  return editor.storage.markdown.getMarkdown();
+  const doc = editor && editor.state && editor.state.doc;
+  if (doc) {
+    const cached = mdDocCache.get(doc);
+    if (cached !== undefined) return cached;
+  }
+  const md = editor.storage.markdown.getMarkdown();
+  if (doc) mdDocCache.set(doc, md);
+  return md;
 }
 
 // Подставляет текст главы так, чтобы он не считался правкой и не попадал в историю отмены.

@@ -1015,4 +1015,7 @@ module.exports = {
   "Встроенная орфография": "Built-in spellcheck",
   "LanguageTool (онлайн)": "LanguageTool (online)",
   "Свои звуки": "Custom sounds",
+  "Телефон": "Phone",
+  "Не загрузился dist/app.js": "Failed to load dist/app.js",
+  "Прибавьте громкость звука клавиш": "Turn up the key sound volume",
 };

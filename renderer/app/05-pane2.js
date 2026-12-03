@@ -65,8 +65,17 @@ function initEditor2() {
   });
 }
 
+const mdDocCache = new WeakMap();
+
 function pane2Markdown() {
-  return editor2.storage.markdown.getMarkdown();
+  const doc = editor2 && editor2.state && editor2.state.doc;
+  if (doc) {
+    const cached = mdDocCache.get(doc);
+    if (cached !== undefined) return cached;
+  }
+  const md = editor2.storage.markdown.getMarkdown();
+  if (doc) mdDocCache.set(doc, md);
+  return md;
 }
 
 async function flushPane2() {
