@@ -99,4 +99,3 @@ function wireDock() {
   DOCK.timer = setInterval(pollCloudState, 4000);
   pollCloudState();
 }
-wireDock();

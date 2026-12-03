@@ -1,6 +1,6 @@
 node_modules/
 renderer/dist/
-dist/
+desktop/dist/
 .DS_Store
 *.tmp
 renderer/app.gen.js
@@ -9,7 +9,6 @@ renderer/app.gen.js
 WINDOWS.md
 CLAUDE.md
 AGENTS.md
-docs/
 
 # Android: сборка и ключи подписи (ключ хранится только в Secrets репозитория)
 mobile/node_modules/

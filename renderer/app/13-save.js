@@ -29,14 +29,26 @@ function snapshot(kind) {
   return isTextKind(kind) ? getMarkdown() : cardView.toJSON();
 }
 
+let saveIdle = 0;
+const cancelIdle = (id) => (typeof cancelIdleCallback === 'function' ? cancelIdleCallback(id) : clearTimeout(id));
+
 function markDirty() {
+  const alreadyDirty = dirty && dirtyId === currentId && dirtyKind === currentKind && SAVE.failed.size === 0 && !failedWrite;
   dirty = true;
   dirtyId = currentId;
   dirtyKind = currentKind;
-  refreshSaveState();
+  if (!alreadyDirty) refreshSaveState();
   clearTimeout(saveTimer);
-  const delay = typeof editor !== 'undefined' && editor && editor.state && editor.state.doc && editor.state.doc.content.size > 100000 ? 2500 : SAVE_DELAY_MS;
-  saveTimer = setTimeout(flush, delay);
+  if (saveIdle) { cancelIdle(saveIdle); saveIdle = 0; }
+  const huge = typeof editor !== 'undefined' && editor && editor.state && editor.state.doc && editor.state.doc.content.size > 80000;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    if (huge && typeof requestIdleCallback === 'function') {
+      saveIdle = requestIdleCallback(() => { saveIdle = 0; flush(); }, { timeout: 1200 });
+    } else {
+      flush();
+    }
+  }, huge ? 2500 : SAVE_DELAY_MS);
 }
 
 // Возвращает false, если текст открытого документа записать не удалось: переходить к другому документу или закрывать проект нельзя.
@@ -79,6 +91,7 @@ async function writeDocJob(job) {
 async function flushDoc() {
   clearTimeout(saveTimer);
   saveTimer = null;
+  if (saveIdle) { cancelIdle(saveIdle); saveIdle = 0; }
   if (failedWrite) {
     const newer = dirty && dirtyId === failedWrite.id && dirtyKind === failedWrite.kind;
     if (newer) failedWrite = null; // на экране тот же документ с более свежим текстом

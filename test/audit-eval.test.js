@@ -11,13 +11,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
-const H = require('./eval-helpers');
-const { loadAnalysis, makeDoc } = require('./analysis-harness');
+const H = require('./helpers/eval-helpers');
+const { loadAnalysis, makeDoc } = require('./helpers/analysis-harness');
 const morph = require('../src/morph');
 
-const adv = [require('./adv-cases'), require('./adv-cases-b')];
-const pas = [require('./passive-cases-2'), require('./passive-cases-b')];
-const rh = [require('./rhythm-cases'), require('./rhythm-cases-b')];
+const adv = [require('./fixtures/corpora/adv-cases'), require('./fixtures/corpora/adv-cases-b')];
+const pas = [require('./fixtures/corpora/passive-cases-2'), require('./fixtures/corpora/passive-cases-b')];
+const rh = [require('./fixtures/corpora/rhythm-cases'), require('./fixtures/corpora/rhythm-cases-b')];
 
 let mod;
 test.before(async () => { mod = await loadAnalysis(path.join(__dirname, '..'), 'ru'); });

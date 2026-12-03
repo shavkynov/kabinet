@@ -185,7 +185,13 @@ function wireChrome() {
 
   $('#btnAddFont').addEventListener('click', addFontsFromFiles);
   $('#btnRemoveFont').addEventListener('click', removeCurrentFont);
-  $('#btnTestSound').addEventListener('click', () => sounds.test());
+  $('#btnTestSound').addEventListener('click', () => {
+    if (settings.volume <= 0) {
+      setStatus('ok', t('Прибавьте громкость звука клавиш'));
+      return;
+    }
+    sounds.test();
+  });
   $('#btnSoundsFolder').addEventListener('click', () => {
     api.openSoundsFolder().catch((err) => showError(err.message));
   });

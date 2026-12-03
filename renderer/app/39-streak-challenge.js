@@ -169,14 +169,15 @@ function onManualEditorInput({ docKey = '', before = 0, after = 0, delta = 0, in
   const now = new Date();
   const credit = trackDocDelta(wordTracker, writingDay(now), docKey, before, after, { isNonTyped, isHistory });
   if (isNonTyped || isHistory) return;
-  if (credit > 0 && project && (currentKind === 'chapter' || fromPane2)) {
-    addToday(credit);
-    refreshBar();
-  }
   if (credit > 0) {
     const { state, reachedTodayNow } = recordTypedWords(readStreakState(), credit, now);
     writeStreakState(state);
-    refreshStreakBadge();
+    if (project && (currentKind === 'chapter' || fromPane2)) {
+      addToday(credit);
+      refreshBar();
+    } else {
+      refreshStreakBadge();
+    }
     if (reachedTodayNow && !isChallengeActive()) {
       if (settings.goalChime) sounds.chime();
       const btn = $('#barStreak');

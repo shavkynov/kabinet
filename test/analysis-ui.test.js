@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
-const { loadAnalysis, runBuild } = require('./analysis-harness');
+const { loadAnalysis, runBuild } = require('./helpers/analysis-harness');
 const { skipKey } = require('../src/editing');
 
 const ROOT = path.join(__dirname, '..');
@@ -143,7 +143,7 @@ test('слова-паразиты: «слово*» и «слово~» работ
   // один и тот же абзац (тот же узел документа) при смене списка пересчитывается
   const [plugin] = mod.TextAnalysis.plugins({ getConfig: () => cfgNow });
   let cfgNow = { ...only, fillers: ['почувствовал'] };
-  const { makeDoc } = require('./analysis-harness');
+  const { makeDoc } = require('./helpers/analysis-harness');
   const doc = makeDoc(paras);
   const count = () => plugin.spec.state.init(null, { doc }).stats.filler;
   assert.equal(count(), 1);

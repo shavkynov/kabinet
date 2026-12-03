@@ -8,7 +8,7 @@ const { Schema } = require('prosemirror-model');
 const { EditorState, Plugin, PluginKey } = require('prosemirror-state');
 const { history, undo, redo } = require('prosemirror-history');
 const { createDocumentSnapshot, findingsToRanges } = require('../src/style-engine/pm-ranges');
-const { loadAnalysis } = require('./analysis-harness');
+const { loadAnalysis } = require('./helpers/analysis-harness');
 
 const ROOT = path.resolve(__dirname, '..');
 

@@ -9,7 +9,7 @@ const { Schema } = require('prosemirror-model');
 const { createDocumentSnapshot, findingsToRanges } = require('../src/style-engine/pm-ranges');
 const { analyzeStructural } = require('../src/style-engine/structural');
 const { buildLinguisticBlocks } = require('../src/style-engine/linguistic');
-const { loadAnalysis } = require('./analysis-harness');
+const { loadAnalysis } = require('./helpers/analysis-harness');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -244,4 +244,60 @@ test('60 000 слов: поабзацный кэш computeStats совпадае
   const expectedWarm = (state.doc.textBetween(0, state.doc.content.size, '\n', '').match(/[\p{L}\p{N}]+(?:[-–’'][\p{L}\p{N}]+)*/gu) || []).length;
   assert.equal(warm.words, expectedWarm);
   assert.ok(dt < 25, `инкрементальный подсчёт 60 000 слов занял ${dt.toFixed(1)} мс`);
+});
+
+test('60 000 слов: HiddenMarks (spaces: true) строит только видимое окно и лениво сдвигает при наборе', async () => {
+  const { EditorState } = require('@tiptap/pm/state');
+  const { HiddenMarks } = await import('../renderer/marks.js');
+  const { doc } = build60kDoc();
+  const [plugin] = HiddenMarks.config.addProseMirrorPlugins.call({
+    options: { getOptions: () => ({ on: true, spaces: true }) },
+  });
+
+  const t0 = performance.now();
+  const st = EditorState.create({ doc, plugins: [plugin] });
+  const initMs = performance.now() - t0;
+  const initState = plugin.spec.key.getState(st);
+  const count = initState.set.find().length;
+  assert.ok(count > 100 && count < 8000, `ожидалась оконная разметка вместо всей главы, получили ${count} декораций`);
+  assert.ok(initMs < 35, `оконный HiddenMarks init() занял ${initMs.toFixed(1)} мс`);
+
+  const t1 = performance.now();
+  const st2 = st.apply(st.tr.insertText(' ', 10));
+  const typeMs = performance.now() - t1;
+  const mappedState = plugin.spec.key.getState(st2);
+  assert.equal(mappedState.stale, true);
+  assert.ok(typeMs < 10, `ввод при включённых скрытых символах занял ${typeMs.toFixed(1)} мс`);
+});
+
+test('60 000 слов: SearchHighlight кэширует абзацы и не пересканирует документ синхронно при наборе', async () => {
+  const { EditorState } = require('@tiptap/pm/state');
+  const { SearchHighlight, searchHlKey } = await import('../renderer/editor-extras.js');
+  const { doc } = build60kDoc();
+  const [plugin] = SearchHighlight.config.addProseMirrorPlugins.call({
+    options: { onChange: () => {} },
+  });
+
+  let st = EditorState.create({ doc, plugins: [plugin] });
+  st = st.apply(st.tr.setMeta(searchHlKey, { query: 'тёмной', matchCase: false, wholeWord: false }));
+  const first = searchHlKey.getState(st);
+  assert.equal(first.matches.length, 1500);
+  assert.equal(first.stale, false);
+
+  // Правка текста при открытом поиске откладывает полное пересканирование
+  const t0 = performance.now();
+  st = st.apply(st.tr.insertText('тёмной ', 10));
+  const typeMs = performance.now() - t0;
+  const duringType = searchHlKey.getState(st);
+  assert.equal(duringType.stale, true);
+  assert.ok(typeMs < 10, `поиск при вводе должен откладываться (< 10 мс, было ${typeMs.toFixed(1)} мс)`);
+
+  // После паузы пересканирование идёт через WeakMap-кэш 1499 неизменённых абзацев
+  const t1 = performance.now();
+  st = st.apply(st.tr.setMeta(searchHlKey, true));
+  const refreshMs = performance.now() - t1;
+  const refreshed = searchHlKey.getState(st);
+  assert.equal(refreshed.stale, false);
+  assert.equal(refreshed.matches.length, 1501);
+  assert.ok(refreshMs < 15, `инкрементальное обновление поиска заняло ${refreshMs.toFixed(1)} мс`);
 });

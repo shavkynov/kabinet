@@ -9,7 +9,7 @@ const { Schema } = require('prosemirror-model');
 const { createDocumentSnapshot, findingsToRanges } = require('../src/style-engine/pm-ranges');
 const { analyzeStructural } = require('../src/style-engine/structural');
 const { buildLinguisticBlocks } = require('../src/style-engine/linguistic');
-const { loadAnalysis } = require('./analysis-harness');
+const { loadAnalysis } = require('./helpers/analysis-harness');
 
 const ROOT = path.resolve(__dirname, '..');
 const SHADOW_SRC = fs.readFileSync(path.join(ROOT, 'renderer', 'app', '29-style-shadow.js'), 'utf8');

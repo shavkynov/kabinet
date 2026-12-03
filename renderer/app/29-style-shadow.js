@@ -539,8 +539,7 @@ window.kabinetStyleShadow = {
   },
 };
 
-// Контур готов только после инициализации всех констант этого модуля;
-// applyAnalysisSettings() вызывается раньше во время загрузки окна.
+// Контур готов после инициализации констант модуля (до запуска init() в 99-boot.js).
 window.__styleShadowReady = true;
 wireStyleEngineUi();
 if (styleShadowEnabled()) scheduleStyleShadow();

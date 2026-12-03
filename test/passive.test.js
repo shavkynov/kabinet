@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const m = require('../src/morph');
-const cases = require('./passive-cases');
+const cases = require('./fixtures/corpora/passive-cases');
 
 const spans = (t) => m.findPassive(m.tokenize(t)).map((s) => t.slice(s.start, s.end));
 

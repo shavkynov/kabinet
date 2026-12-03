@@ -4,8 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { classify, tokenize, analyzeBlock } = require('../src/morph');
 const T = require('../src/tense');
-const gold = require('./gold-pos');
-const goldMore = [require('./gold-pos-2'), require('./gold-pos-3'), require('./gold-pos-4')];
+const gold = require('./fixtures/corpora/gold-pos');
+const goldMore = [require('./fixtures/corpora/gold-pos-2'), require('./fixtures/corpora/gold-pos-3'), require('./fixtures/corpora/gold-pos-4')];
 
 const MAP = { verb: 'V', noun: 'N', adj: 'A', adv: 'D', part: 'P', pron: 'R', func: 'F', num: 'U', other: '?' };
 

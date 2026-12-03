@@ -4,6 +4,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { findInText } from '../src/chapter-search.js';
+import { isBig, lazyView } from './lazy.js';
 
 export const searchHlKey = new PluginKey('searchHighlight');
 export const paraFocusKey = new PluginKey('paraFocus');
@@ -14,21 +15,30 @@ const EMPTY_SEARCH = {
   wholeWord: false,
   matches: [],
   index: -1,
+  stale: false,
   decos: DecorationSet.empty,
 };
 
 const MAX_RENDERED_HITS = 2000;
+const searchNodeCache = new WeakMap();
+
+function nodeSearchHits(node, query, matchCase, wholeWord, sig) {
+  const cached = searchNodeCache.get(node);
+  if (cached && cached.sig === sig) return cached.hits;
+  const raw = node.textBetween(0, node.content.size, undefined, '\ufffc');
+  const hits = raw ? findInText(raw, query, { matchCase, wholeWord }) : [];
+  searchNodeCache.set(node, { sig, hits });
+  return hits;
+}
 
 function scanDoc(doc, query, matchCase, wholeWord) {
   if (!query) return [];
+  const sig = `${matchCase ? 1 : 0}|${wholeWord ? 1 : 0}\n${query}`;
   const matches = [];
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
-    const raw = node.textBetween(0, node.content.size, undefined, '\ufffc');
-    if (raw) {
-      for (const h of findInText(raw, query, { matchCase, wholeWord })) {
-        matches.push({ from: pos + 1 + h.start, to: pos + 1 + h.end });
-      }
+    for (const h of nodeSearchHits(node, query, matchCase, wholeWord, sig)) {
+      matches.push({ from: pos + 1 + h.start, to: pos + 1 + h.end });
     }
     return false;
   });
@@ -53,7 +63,11 @@ function buildSearchDecos(doc, matches, index) {
 
 export const SearchHighlight = Extension.create({
   name: 'searchHighlight',
+  addOptions() {
+    return { onChange: () => {} };
+  },
   addProseMirrorPlugins() {
+    const opts = this.options;
     return [
       new Plugin({
         key: searchHlKey,
@@ -61,19 +75,29 @@ export const SearchHighlight = Extension.create({
           init: () => EMPTY_SEARCH,
           apply(tr, old, _oldState, state) {
             const meta = tr.getMeta(searchHlKey);
-            if (meta && meta.clear) return old.query ? EMPTY_SEARCH : old;
+            if (meta && typeof meta === 'object' && meta.clear) return old.query ? EMPTY_SEARCH : old;
             if (!meta && !tr.docChanged) return old;
             if (!meta && !old.query) return old;
 
-            const query = meta && 'query' in meta ? String(meta.query || '') : old.query;
-            if (!query) return EMPTY_SEARCH;
-            const matchCase = meta && 'matchCase' in meta ? !!meta.matchCase : old.matchCase;
-            const wholeWord = meta && 'wholeWord' in meta ? !!meta.wholeWord : old.wholeWord;
+            const isRefresh = meta === true;
+            if (!meta && tr.docChanged && old.query && isBig(state.doc)) {
+              return {
+                ...old,
+                decos: old.decos.map(tr.mapping, state.doc),
+                stale: true,
+              };
+            }
 
-            const needScan = tr.docChanged || query !== old.query || matchCase !== old.matchCase || wholeWord !== old.wholeWord;
+            const mObj = meta && typeof meta === 'object' ? meta : null;
+            const query = mObj && 'query' in mObj ? String(mObj.query || '') : old.query;
+            if (!query) return EMPTY_SEARCH;
+            const matchCase = mObj && 'matchCase' in mObj ? !!mObj.matchCase : old.matchCase;
+            const wholeWord = mObj && 'wholeWord' in mObj ? !!mObj.wholeWord : old.wholeWord;
+
+            const needScan = isRefresh || old.stale || tr.docChanged || query !== old.query || matchCase !== old.matchCase || wholeWord !== old.wholeWord;
             const matches = needScan ? scanDoc(state.doc, query, matchCase, wholeWord) : old.matches;
 
-            let index = meta && typeof meta.index === 'number' ? meta.index : old.index;
+            let index = mObj && typeof mObj.index === 'number' ? mObj.index : old.index;
             if (!matches.length) index = -1;
             else if (index < 0 || index >= matches.length) index = 0;
 
@@ -83,6 +107,7 @@ export const SearchHighlight = Extension.create({
               wholeWord,
               matches,
               index,
+              stale: false,
               decos: buildSearchDecos(state.doc, matches, index),
             };
           },
@@ -91,6 +116,19 @@ export const SearchHighlight = Extension.create({
           decorations(state) {
             return (searchHlKey.getState(state) || EMPTY_SEARCH).decos;
           },
+        },
+        view: (editorView) => {
+          const lazy = lazyView(searchHlKey, (st) => !!(searchHlKey.getState(st) || EMPTY_SEARCH).stale)(editorView);
+          return {
+            update(view, prev) {
+              const now = searchHlKey.getState(view.state);
+              if (now !== searchHlKey.getState(prev) && now && !now.stale && typeof opts.onChange === 'function') {
+                opts.onChange();
+              }
+              lazy.update(view);
+            },
+            destroy() { lazy.destroy(); },
+          };
         },
       }),
     ];

@@ -25,9 +25,18 @@ function replaceRegex(relPath, re, replacement, label) {
   console.log(`  ok  ${relPath} -> ${next}`);
 }
 
-function replaceCargoPkg(relPath, pkgName) {
-  const re = new RegExp(`(\\[\\[package\\]\\]\\r?\\nname = "${pkgName}"\\r?\\nversion = ")[^"]+(")`);
-  replaceRegex(relPath, re, `$1${next}$2`, `Cargo.lock package ${pkgName}`);
+function replaceCargoLock(relPath, pkgNames) {
+  const full = path.join(ROOT, relPath);
+  let src = fs.readFileSync(full, 'utf8');
+  for (const pkgName of pkgNames) {
+    const re = new RegExp(`(\\[\\[package\\]\\]\\r?\\nname = "${pkgName}"\\r?\\nversion = ")[^"]+(")`);
+    if (!re.test(src)) {
+      throw new Error(`${relPath}: не найден фрагмент (Cargo.lock package ${pkgName})`);
+    }
+    src = src.replace(re, `$1${next}$2`);
+  }
+  fs.writeFileSync(full, src);
+  console.log(`  ok  ${relPath} -> ${next}`);
 }
 
 replaceRegex('package.json', /("version":\s*")[^"]+(")/, `$1${next}$2`, 'package.json version');
@@ -38,9 +47,13 @@ replaceRegex(
   'package-lock.json root version',
 );
 replaceRegex('mobile/package.json', /("version":\s*")[^"]+(")/, `$1${next}$2`, 'mobile/package.json version');
+replaceRegex(
+  'mobile/package-lock.json',
+  /("name":\s*"kabinet-android",\r?\n\s*"version":\s*")[^"]+("[\s\S]*?"packages":\s*\{\r?\n\s*"":\s*\{\r?\n\s*"name":\s*"kabinet-android",\r?\n\s*"version":\s*")[^"]+(")/,
+  `$1${next}$2${next}$3`,
+  'mobile/package-lock.json root version',
+);
 replaceRegex('desktop/src-tauri/tauri.conf.json', /("version":\s*")[^"]+(")/, `$1${next}$2`, 'tauri.conf.json version');
 replaceRegex('desktop/src-tauri/Cargo.toml', /(name = "kabinet-tauri"\r?\nversion = ")[^"]+(")/, `$1${next}$2`, 'src-tauri Cargo.toml');
 replaceRegex('desktop/core/Cargo.toml', /(name = "kabinet-core"\r?\nversion = ")[^"]+(")/, `$1${next}$2`, 'core Cargo.toml');
-replaceCargoPkg('desktop/core/Cargo.lock', 'kabinet-core');
-replaceCargoPkg('desktop/src-tauri/Cargo.lock', 'kabinet-core');
-replaceCargoPkg('desktop/src-tauri/Cargo.lock', 'kabinet-tauri');
+replaceCargoLock('desktop/Cargo.lock', ['kabinet-core', 'kabinet-tauri']);

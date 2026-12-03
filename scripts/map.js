@@ -9,11 +9,32 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const filter = process.argv[2];
+
+function listDir(rel, { recursive = false, exts = ['.js'], skip = () => false } = {}) {
+  const base = path.join(root, rel);
+  if (!fs.existsSync(base)) return [];
+  const out = [];
+  for (const ent of fs.readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const sub = rel === '.' ? ent.name : `${rel}/${ent.name}`;
+    if (ent.isDirectory()) {
+      if (recursive) out.push(...listDir(sub, { recursive, exts, skip }));
+    } else if (exts.some((e) => ent.name.endsWith(e)) && !skip(sub, ent.name)) {
+      out.push(sub);
+    }
+  }
+  return out;
+}
+
 const files = [
-  ...fs.readdirSync(path.join(root, 'src')).map((f) => `src/${f}`),
-  ...fs.readdirSync(path.join(root, 'renderer')).filter((f) => f.endsWith('.js') && f !== 'app.gen.js').map((f) => `renderer/${f}`),
-  ...fs.readdirSync(path.join(root, 'renderer', 'app')).filter((f) => f.endsWith('.js')).map((f) => `renderer/app/${f}`),
+  ...listDir('src', { recursive: true, exts: ['.js'] }),
+  ...listDir('renderer', { exts: ['.js'], skip: (_p, n) => n === 'app.gen.js' }),
+  ...listDir('renderer/app', { exts: ['.js'] }),
   'renderer/style.css', 'renderer/index.html',
+  ...listDir('desktop', { exts: ['.js', '.cjs'] }),
+  ...listDir('desktop/core/src', { exts: ['.rs'], skip: (_p, n) => n.endsWith('_tests.rs') }),
+  ...listDir('desktop/src-tauri/src', { exts: ['.rs'], skip: (_p, n) => n.endsWith('_tests.rs') }),
+  ...listDir('mobile', { exts: ['.js'] }),
+  ...listDir('mobile/shim', { exts: ['.js'] }),
 ].filter((f) => !filter || f.includes(filter));
 
 for (const f of files) {
@@ -22,7 +43,8 @@ for (const f of files) {
   lines.forEach((line, i) => {
     let m;
     if ((m = line.match(/^\/\/ -{3,} (.+?) -{3,}/)) || (m = line.match(/^\/\* -{3,} (.+?) -{3,} \*\//))) console.log(`${i + 1}: ## ${m[1]}`);
-    else if ((m = line.match(/^(?:export )?(?:async )?function ([A-Za-z0-9_]+)/))) console.log(`${i + 1}:   ${m[1]}`);
+    else if (f.endsWith('.rs') && (m = line.match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)/))) console.log(`${i + 1}:   ${m[1]}`);
+    else if (!f.endsWith('.rs') && (m = line.match(/^(?:export )?(?:async )?function ([A-Za-z0-9_]+)/))) console.log(`${i + 1}:   ${m[1]}`);
     else if ((m = line.match(/^handle\('([^']+)'/))) console.log(`${i + 1}:   ipc ${m[1]}`);
     else if (f.endsWith('.html') && (m = line.match(/<(?:div|aside|section|dialog)[^>]*\bid="([^"]+)"/))) console.log(`${i + 1}:   #${m[1]}`);
   });

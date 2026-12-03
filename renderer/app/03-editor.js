@@ -47,7 +47,7 @@ function initEditor() {
       StarterKit.configure({ paragraph: false, horizontalRule: false }),
       AlignParagraph,
       KabinetRule,
-      SearchHighlight,
+      SearchHighlight.configure({ onChange: () => { if (typeof syncChapterSearchUi === 'function') syncChapterSearchUi(); } }),
       ParaFocus.configure({ getEnabled: () => settings.paraFocus }),
       NameLinks,
       SpellSkip,
@@ -75,7 +75,7 @@ function initEditor() {
     },
     onSelectionUpdate: () => { scheduleCenter(); updateSelectionInfo(); updateCommentButton(); },
     onTransaction: ({ transaction: tr }) => {
-      updateToolbar();
+      if (!tr || tr.docChanged || tr.selectionSet || tr.storedMarksSet) updateToolbar();
       if (!tr || !tr.docChanged || loading || !currentId || !isTextKind(currentKind)) return;
       const forcedNonTyped = typeof window !== 'undefined' && (window.__kabinetNonTypedUntil || 0) > Date.now();
       const isHistory = !!tr.getMeta('history$');

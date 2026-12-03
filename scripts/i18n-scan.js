@@ -13,7 +13,7 @@ const CYR = /[А-Яа-яЁё]/;
 // Технические имена (папки на диске, имена шрифтов, службы): не переводятся.
 const IGNORE = new Set(['Корзина', 'Версии', 'Главы', 'Изображения', 'Картинки', 'Конфликты', 'общее описание', 'Мой диск', 'Яндекс.Диск', '"Кабинет:', 'Кабинет:', 'Кабинет: {0}',
   // имена файлов и путей, которые создаёт программа, и части путей для сравнения
-  'Копии', 'Персонажи/', 'Места/', 'Главы/', '/яндекс.диск', 'облако {0}', 'без названия', '{0}/Проекты', '{0}/Копии', 'Обычный', '{0} {1} (с другого устройства){2}', '{0} {1} (было в папке){2}',
+  'Копии', 'Персонажи/', 'Места/', 'Главы/', '/яндекс.диск', '/Кабинет', '/Кабинет/{0}', 'облако {0}', 'без названия', '{0}/Проекты', '{0}/Копии', 'Обычный', '{0} {1} (с другого устройства){2}', '{0} {1} (было в папке){2}',
   '{0} {1} (было на этом устройстве){2}', '(с другого устройства) {0}{1}', 'Главы/{0}.md',
   // части имён копий в «Конфликтах» (суффиксы), не интерфейс
   'с другого устройства', 'было на этом устройстве', 'было в папке']);
@@ -24,6 +24,18 @@ function jsStrings(src) {
   let i = 0;
   const n = src.length;
   let prev = ''; // последний значимый символ, чтобы отличить деление от регулярки
+
+  function skipRegex() { // i стоит на открывающем '/'
+    i += 1;
+    let cls = false;
+    while (i < n && (src[i] !== '/' || cls) && src[i] !== '\n') {
+      if (src[i] === '\\') i += 1;
+      else if (src[i] === '[') cls = true;
+      else if (src[i] === ']') cls = false;
+      i += 1;
+    }
+    i += 1;
+  }
 
   function readTemplate() { // i стоит после открывающей `
     let text = '';
@@ -36,12 +48,17 @@ function jsStrings(src) {
         i += 2;
         let depth = 1;
         const start = i;
+        let p = ';';
         while (i < n && depth > 0) {
           const d = src[i];
-          if (d === '{') depth += 1;
-          else if (d === '}') depth -= 1;
-          else if (d === '`') { i += 1; readTemplate(); continue; }
-          else if (d === "'" || d === '"') { const q = d; i += 1; while (i < n && src[i] !== q) { if (src[i] === '\\') i += 1; i += 1; } }
+          if (d === '/' && src[i + 1] === '/') { while (i < n && src[i] !== '\n') i += 1; continue; }
+          if (d === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2); i = i < 0 ? n : i + 2; continue; }
+          if (d === '/' && /[(,=:[!&|?{};]/.test(p || ';')) { skipRegex(); p = '/'; continue; }
+          if (d === '{') { depth += 1; p = '{'; }
+          else if (d === '}') { depth -= 1; p = '}'; }
+          else if (d === '`') { i += 1; readTemplate(); p = '`'; continue; }
+          else if (d === "'" || d === '"') { const q = d; i += 1; while (i < n && src[i] !== q) { if (src[i] === '\\') i += 1; i += 1; } p = q; }
+          else if (!/\s/.test(d)) p = d;
           i += 1;
         }
         for (const inner of jsStrings(src.slice(start, i - 1))) out.push(inner); // строки внутри ${ ... }
@@ -77,19 +94,7 @@ function jsStrings(src) {
       continue;
     }
     if (c === '`') { i += 1; readTemplate(); prev = '`'; continue; }
-    if (c === '/' && /[(,=:[!&|?{};]/.test(prev || ';')) { // регулярное выражение
-      i += 1;
-      let cls = false;
-      while (i < n && (src[i] !== '/' || cls) && src[i] !== '\n') {
-        if (src[i] === '\\') i += 1;
-        else if (src[i] === '[') cls = true;
-        else if (src[i] === ']') cls = false;
-        i += 1;
-      }
-      i += 1;
-      prev = '/';
-      continue;
-    }
+    if (c === '/' && /[(,=:[!&|?{};]/.test(prev || ';')) { skipRegex(); prev = '/'; continue; }
     if (!/\s/.test(c)) prev = c;
     i += 1;
   }
@@ -116,17 +121,26 @@ function collect() {
     found.get(k).add(path.basename(file));
   };
   const files = [];
-  for (const dir of ['renderer', 'src']) {
-    const full = path.join(root, dir);
-    for (const f of fs.readdirSync(full)) {
-      const p = path.join(full, f);
-      if (!fs.statSync(p).isFile()) continue;
-      if (dir === 'src' && (f === 'i18n-en.js' || f === 'typo.js' || f === 'morph.js' || f === 'rhythm.js' || f === 'adverbs-ru.js' || f === 'editing.js' || f === 'tense.js' || f === 'import.js' || f === 'terms.js' || f === 'stem.js' || f === 'declension.js' || f === 'style.js')) continue; // словарь и список коротких слов
-      if (/\.(js|html)$/.test(f)) files.push(p);
+  const skipSrc = new Set(['i18n-en.js', 'typo.js', 'morph.js', 'rhythm.js', 'adverbs-ru.js', 'editing.js', 'tense.js', 'import.js', 'terms.js', 'stem.js', 'declension.js', 'style.js']);
+  function walkSrc(dir) {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name !== 'style-engine') walkSrc(p); // словари и внутренние инварианты
+      } else if (ent.name.endsWith('.js') && !skipSrc.has(ent.name)) {
+        files.push(p);
+      }
     }
   }
-  const mobileBackend = path.join(root, 'mobile', 'backend.js');
-  if (fs.existsSync(mobileBackend)) files.push(mobileBackend);
+  for (const f of fs.readdirSync(path.join(root, 'renderer'))) {
+    const p = path.join(root, 'renderer', f);
+    if (fs.statSync(p).isFile() && /\.(js|html)$/.test(f)) files.push(p);
+  }
+  walkSrc(path.join(root, 'src'));
+  for (const f of ['backend.js', 'boot.js', 'dav.js', 'ui.js', 'saf.js', 'yandex-auth.js', 'modal-focus.js', 'wait-box.js']) {
+    const p = path.join(root, 'mobile', f);
+    if (fs.existsSync(p)) files.push(p);
+  }
   for (const f of files) {
     const src = fs.readFileSync(f, 'utf8');
     const list = f.endsWith('.html') ? htmlStrings(src) : jsStrings(src);

@@ -151,7 +151,7 @@ export class TypeSounds {
   test() {
     this.warmUp(true);
     const seq = [['key', 0], ['key', 140], ['key', 270], ['space', 420], ['key', 560], ['backspace', 740], ['enter', 1000]];
-    for (const [kind, ms] of seq) setTimeout(() => this.play(kind), ms);
+    for (const [kind, ms] of seq) setTimeout(() => this.play(kind, true), ms);
   }
 
   _createContext() {
@@ -183,7 +183,7 @@ export class TypeSounds {
 
   _flushPending(ctx) {
     const p = this._pendingPlay;
-    if (!p || p.ctx !== ctx || this.ctx !== ctx || ctx.state !== 'running' || !this.enabled || this.volume <= 0) return;
+    if (!p || p.ctx !== ctx || this.ctx !== ctx || ctx.state !== 'running' || (!this.enabled && !p.force) || this.volume <= 0) return;
     this._pendingPlay = null;
     if (performance.now() - p.at < 250) this._emit(ctx, p.kind);
   }
@@ -248,9 +248,14 @@ export class TypeSounds {
       const perfDt = this.tick ? now - this.tick.at : 0;
       const wallDt = this.tick ? wallNow - this.tick.wall : 0;
       const span = Math.max(perfDt, wallDt);
+      if (this.tick && span >= 45000 && !this._hasActiveStream()) {
+        this._drop('idle');
+        return depth < 1 ? this._ensure(depth + 1, fromGesture) : null;
+      }
       if (this.tick && (perfDt > 1200 || wallDt > 600)) {
         const ctStalled = (ct - this.tick.ct) * 1000 < span * 0.25;
-        const outStalled = outCt > 0 && this.tick.outCt > 0 && (outCt - this.tick.outCt) * 1000 < span * 0.25;
+        const outDied = this.tick.outCt > 0 && outCt <= 0;
+        const outStalled = outDied || (outCt > 0 && this.tick.outCt > 0 && (outCt - this.tick.outCt) * 1000 < span * 0.25);
         if (ctStalled || outStalled) {
           this._note(`ctx stalled: ${((ct - this.tick.ct) * 1000).toFixed(0)} ms of ${span.toFixed(0)} ms (out ${outCt.toFixed(2)} vs ${this.tick.outCt.toFixed(2)})`);
           this._drop('stalled');
@@ -268,7 +273,7 @@ export class TypeSounds {
       this.stuckSince = now;
       this._note(`ctx not running: ${state}`);
     }
-    if (now - this.stuckSince > 1500) {
+    if (now - this.stuckSince > 3500) {
       this._drop('stuck');
       return depth < 1 ? this._ensure(depth + 1, fromGesture) : null;
     }
@@ -322,14 +327,15 @@ export class TypeSounds {
     const curOut = this._outputTime(this.ctx);
 
     if (!active) {
-      if (wasHidden || awayMs >= 1500 || this.ctx.state !== 'running') {
+      if (wasHidden || awayMs >= 250 || this.ctx.state !== 'running') {
         this._drop(wasHidden ? 'revive-hidden' : 'revive-away');
         return;
       }
       if (awayMs > 500) {
         const ctDeltaMs = (this.ctx.currentTime - away.ct) * 1000;
+        const outDied = away.outCt > 0 && curOut <= 0;
         const outDeltaMs = away.outCt > 0 && curOut > 0 ? (curOut - away.outCt) * 1000 : ctDeltaMs;
-        if (ctDeltaMs < awayMs * 0.25 || outDeltaMs < awayMs * 0.25) {
+        if (outDied || ctDeltaMs < awayMs * 0.25 || outDeltaMs < awayMs * 0.25) {
           this._drop('revive-stalled');
           return;
         }
@@ -341,13 +347,14 @@ export class TypeSounds {
     if (this.ctx.state === 'running') {
       if (awayMs > 500) {
         const ctDeltaMs = (this.ctx.currentTime - away.ct) * 1000;
+        const outDied = away.outCt > 0 && curOut <= 0;
         const outDeltaMs = away.outCt > 0 && curOut > 0 ? (curOut - away.outCt) * 1000 : ctDeltaMs;
-        if (ctDeltaMs < awayMs * 0.25 || outDeltaMs < awayMs * 0.25) {
+        if (outDied || ctDeltaMs < awayMs * 0.25 || outDeltaMs < awayMs * 0.25) {
           this._drop('revive-stalled');
           return;
         }
       }
-      if (wasHidden) this._rebind();
+      if (wasHidden || awayMs >= 400) this._rebind();
       this.tick = { at: performance.now(), wall: Date.now(), ct: this.ctx.currentTime, outCt: curOut };
     } else if (wasHidden || awayMs > 500) {
       this._drop('revive-suspended');
@@ -376,8 +383,8 @@ export class TypeSounds {
     }
   }
 
-  play(kind) {
-    if (!this.enabled || this.volume <= 0) return;
+  play(kind, force = false) {
+    if ((!this.enabled && !force) || this.volume <= 0) return;
     const now = performance.now();
     if (now - this.last < 18) return; // не чаще ~50 звуков в секунду
     this.last = now;
@@ -388,7 +395,7 @@ export class TypeSounds {
       this._emit(ctx, kind);
       return;
     }
-    this._pendingPlay = { ctx, kind, at: now };
+    this._pendingPlay = { ctx, kind, at: now, force };
   }
 
   /**
@@ -415,6 +422,7 @@ export class TypeSounds {
     src.buffer = buffer;
     src.playbackRate.value = 0.96 + Math.random() * 0.08; // лёгкая случайность, чтобы не было «пулемёта»
     src.connect(this.master);
+    src.onended = () => { try { src.disconnect(); } catch { /* ignore */ } };
     src.start();
   }
 
@@ -435,6 +443,11 @@ export class TypeSounds {
     src.connect(filter);
     filter.connect(g);
     g.connect(this.master);
+    src.onended = () => {
+      try { src.disconnect(); } catch { /* ignore */ }
+      try { filter.disconnect(); } catch { /* ignore */ }
+      try { g.disconnect(); } catch { /* ignore */ }
+    };
     src.start(t, Math.random() * 0.5, dur + 0.05);
     return filter;
   }
@@ -451,6 +464,10 @@ export class TypeSounds {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(g);
     g.connect(this.master);
+    osc.onended = () => {
+      try { osc.disconnect(); } catch { /* ignore */ }
+      try { g.disconnect(); } catch { /* ignore */ }
+    };
     osc.start(t);
     osc.stop(t + dur + 0.03);
   }
@@ -466,6 +483,10 @@ export class TypeSounds {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(g);
     g.connect(this.master);
+    osc.onended = () => {
+      try { osc.disconnect(); } catch { /* ignore */ }
+      try { g.disconnect(); } catch { /* ignore */ }
+    };
     osc.start(t);
     osc.stop(t + dur + 0.03);
   }
