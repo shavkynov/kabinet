@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "kabinet-core"
-version = "0.43.5"
+version = "0.43.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2105,7 +2105,7 @@ dependencies = [
 
 [[package]]
 name = "kabinet-tauri"
-version = "0.43.5"
+version = "0.43.6"
 dependencies = [
  "kabinet-core",
  "keyring",
