@@ -14,7 +14,7 @@ pub const SOUND_SLOTS: [&str; 9] = [
 fn ext_is(name: &str, list: &[&str]) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).map(|e| list.contains(&e.to_lowercase().as_str())).unwrap_or(false)
 }
-fn is_font(n: &str) -> bool { ext_is(n, &["ttf", "otf", "woff", "woff2"]) }
+fn is_font(n: &str) -> bool { ext_is(n, &["ttf", "otf", "ttc", "woff", "woff2"]) }
 fn is_audio(n: &str) -> bool { ext_is(n, &["wav", "mp3", "ogg", "m4a", "aac"]) }
 fn base(s: &str) -> String { Path::new(s).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default() }
 fn b64(bytes: &[u8]) -> String { base64::engine::general_purpose::STANDARD.encode(bytes) }

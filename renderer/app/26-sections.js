@@ -31,7 +31,8 @@ function wireSections() {
     setSection(name, sectionOpen(name), false);
     const toggle = () => setSection(name, el.classList.contains('collapsed'));
     head.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return; // «+» в заголовке не сворачивает
+      if (e.target.closest('button, input, textarea')) return; // «+» в заголовке не сворачивает
+      if (e.target.closest('#noteTitle') && typeof noteId !== 'undefined' && noteId) return; // заголовок заметки переименовывается по двойному клику
       toggle();
     });
     head.addEventListener('keydown', (e) => {

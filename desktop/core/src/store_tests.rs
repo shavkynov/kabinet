@@ -453,6 +453,20 @@ mod meta_copy_collision_tests {
         let v2 = set_custom_icons(&d, &json!([img_icon, "🐺", "🐺", "too long string over limit"])).unwrap();
         assert_eq!(v2["customIcons"], json!([img_icon, "🐺"]));
         assert_eq!(open_project(&d).unwrap()["customIcons"], json!([img_icon, "🐺"]));
+
+        // группы заметок
+        let v3 = add_note_group(&d, "Идеи").unwrap();
+        assert_eq!(v3["noteGroups"], json!(["Идеи"]));
+        let n2 = add_item_in_group(&d, "note", None, Some("Идеи")).unwrap();
+        let n2id = n2["id"].as_str().unwrap();
+        assert_eq!(n2["project"]["notes"].as_array().unwrap().iter().find(|n| n["id"] == n2id).unwrap()["group"], json!("Идеи"));
+        let v4 = rename_note_group(&d, "Идеи", "Сюжет").unwrap();
+        assert_eq!(v4["noteGroups"], json!(["Сюжет"]));
+        let v5 = set_item_group(&d, "note", nid, Some(&json!("Сюжет"))).unwrap();
+        assert_eq!(v5["notes"].as_array().unwrap().iter().find(|n| n["id"] == nid).unwrap()["group"], json!("Сюжет"));
+        let v6 = delete_note_group(&d, "Сюжет").unwrap();
+        assert_eq!(v6["noteGroups"], json!([]));
+        assert_eq!(v6["notes"][0]["group"], Value::Null);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

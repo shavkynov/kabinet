@@ -133,7 +133,7 @@ window.addEventListener('beforeunload', () => {
   }
   if (noteDirty && noteId) {
     try {
-      api.writeDocSync('note', noteId, $('#noteText').value);
+      api.writeDocSync('note', noteId, noteMarkdown());
       noteDirty = false;
     } catch (err) {
       console.error('final note save failed:', err);

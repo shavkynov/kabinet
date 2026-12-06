@@ -295,12 +295,13 @@ async function runSearch() {
 // с номером в тексте на экране, поэтому сначала ищем по окружению найденного куска, потом по номеру, потом первое.
 const flatSearch = (s) => s.replace(/\u00a0/g, ' ').replace(/[*_\\`]/g, '').replace(/\s+/g, ' ').toLowerCase();
 
-function selectInEditor(q, n, ctxHit) {
+function selectInEditor(q, n, ctxHit, targetEd = editor) {
+  if (!targetEd) return;
   const low = q.replace(/\u00a0/g, ' ').toLowerCase();
   const before = ctxHit ? flatSearch(ctxHit.before).slice(-14) : '';
   const after = ctxHit ? flatSearch(ctxHit.after).slice(0, 14) : '';
   const all = [];
-  editor.state.doc.descendants((node, pos) => {
+  targetEd.state.doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     const raw = node.textBetween(0, node.content.size, undefined, '\ufffc').replace(/\u00a0/g, ' ').toLowerCase();
     let from = 0;
@@ -323,17 +324,17 @@ function selectInEditor(q, n, ctxHit) {
     const best = all.reduce((m, x) => (x.score > m.score ? x : m), all[0]);
     if (best.score >= 2 || (best.score > found.score)) found = best;
   }
-  followCaret = true;
-  editor.chain().focus().setTextSelection({ from: found.from, to: found.to }).run();
-  revealPos(found.from);
-  if (settings.typewriter) recenterNow();
+  if (targetEd === editor) followCaret = true;
+  targetEd.chain().focus().setTextSelection({ from: found.from, to: found.to }).run();
+  revealPos(found.from, targetEd);
+  if (targetEd === editor && settings.typewriter) recenterNow();
 }
 
 // Прокрутка так, чтобы место оказалось посередине окна, а не у самого края.
-function revealPos(pos) {
+function revealPos(pos, targetEd = editor) {
   requestAnimationFrame(() => {
     try {
-      const { node } = editor.view.domAtPos(pos);
+      const { node } = targetEd.view.domAtPos(pos);
       const el = node.nodeType === 1 ? node : node.parentElement;
       if (el) el.scrollIntoView({ block: 'center' });
     } catch { /* позиция уже изменилась */ }
@@ -364,7 +365,7 @@ async function openSearchHit(hit, n, sn) {
     if (!notesShown()) applyNotesHidden(false);
     expandSection('note');
     await openNote(hit.id);
-    if (noteId === hit.id && q) selectInTextarea($('#noteText'), q, n);
+    if (noteId === hit.id && q && editorNote) selectInEditor(q, n, null, editorNote);
   } else {
     openCardById(hit.kind, hit.id);
   }

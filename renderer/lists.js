@@ -1,6 +1,6 @@
 // Универсальный список в левой колонке: главы, персонажи, места, заметки.
-// Умеет: показывать строки, выбор, переименование двойным кликом, перетаскивание,
-// клавиши (Enter создаёт, стрелки ходят, Delete удаляет, F2 переименовывает),
+// Умеет: показывать строки и группы, выбор, переименование двойным кликом (и двойным тапом),
+// перетаскивание, клавиши (Enter создаёт, стрелки ходят, Delete удаляет, F2 переименовывает),
 // правый клик (меню строит вызывающий код).
 
 const AUTO_TITLE = /^(Глава|Рассказ|Chapter|Story) \d+$/;
@@ -9,6 +9,8 @@ export function createList(opts) {
   const { el, numbered = false, showNumbers = () => true, reorderable = true } = opts;
   let drag = null;
   let suppressClickUntil = 0;
+  let activeRenameCleanup = null;
+  let lastTouchTap = null;
 
   function items() {
     return opts.getItems() || [];
@@ -19,30 +21,170 @@ export function createList(opts) {
   }
 
   function clearDropMarks() {
-    el.querySelectorAll('.drop-before, .drop-after')
-      .forEach((n) => n.classList.remove('drop-before', 'drop-after'));
+    el.querySelectorAll('.drop-before, .drop-after, .drop-into')
+      .forEach((n) => n.classList.remove('drop-before', 'drop-after', 'drop-into'));
+  }
+
+  function snapshotActiveRename() {
+    const inp = el.querySelector('input.rename');
+    if (!inp) return null;
+    const snap = {
+      kind: inp.dataset.renameGroup ? 'group' : 'item',
+      key: inp.dataset.renameGroup || (inp.closest('.ch') && inp.closest('.ch').dataset.id) || '',
+      value: inp.value,
+      start: inp.selectionStart ?? inp.value.length,
+      end: inp.selectionEnd ?? inp.value.length,
+    };
+    if (activeRenameCleanup) activeRenameCleanup();
+    activeRenameCleanup = null;
+    return snap.key ? snap : null;
+  }
+
+  function restoreActiveRename(snap) {
+    if (!snap) return;
+    if (snap.kind === 'group') {
+      const head = [...el.querySelectorAll('.list-group-head')].find((h) => h.dataset.group === snap.key);
+      if (head) startGroupRename(head, snap.key, snap);
+    } else {
+      const row = [...el.querySelectorAll('.ch')].find((r) => r.dataset.id === snap.key);
+      const item = items().find((c) => c.id === snap.key);
+      if (row && item) startRename(row, item, snap);
+    }
+  }
+
+  function makeGroupBlock(groupName, groupItems) {
+    const wrap = document.createElement('div');
+    wrap.className = 'list-group';
+    wrap.dataset.group = groupName;
+    if (opts.isGroupCollapsed && opts.isGroupCollapsed(groupName)) wrap.classList.add('collapsed');
+
+    const head = document.createElement('div');
+    head.className = 'list-group-head';
+    head.dataset.group = groupName;
+
+    const chev = document.createElement('span');
+    chev.className = 'chev';
+    chev.setAttribute('aria-hidden', 'true');
+
+    const title = document.createElement('span');
+    title.className = 'group-title';
+    title.setAttribute('translate', 'no');
+    title.textContent = groupName;
+    title.title = groupName;
+
+    const count = document.createElement('span');
+    count.className = 'group-count';
+    count.setAttribute('translate', 'no');
+    count.textContent = String(groupItems.length);
+
+    head.append(chev, title, count);
+
+    if (opts.onAddInGroup) {
+      const plus = document.createElement('button');
+      plus.type = 'button';
+      plus.className = 'group-plus';
+      plus.textContent = '+';
+      plus.title = opts.addInGroupTitle || '';
+      plus.addEventListener('click', (e) => {
+        e.stopPropagation();
+        opts.onAddInGroup(groupName);
+      });
+      head.append(plus);
+    }
+
+    let clickTimer = null;
+    head.addEventListener('click', (e) => {
+      if (e.target.closest('input, button') || head.querySelector('input')) return;
+      if (opts.onRenameGroup && e.detail >= 2) {
+        if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+        return;
+      }
+      const toggle = () => {
+        const nextCollapsed = !wrap.classList.contains('collapsed');
+        wrap.classList.toggle('collapsed', nextCollapsed);
+        if (opts.onToggleGroup) opts.onToggleGroup(groupName, nextCollapsed);
+      };
+      if (opts.onRenameGroup) {
+        if (clickTimer) clearTimeout(clickTimer);
+        clickTimer = setTimeout(() => { clickTimer = null; toggle(); }, 210);
+      } else {
+        toggle();
+      }
+    });
+    head.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button, input')) return;
+      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+      if (opts.onRenameGroup) startGroupRename(head, groupName);
+    });
+    if (opts.onGroupContext) {
+      head.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        opts.onGroupContext(groupName, e.clientX, e.clientY);
+      });
+    }
+
+    const body = document.createElement('div');
+    body.className = 'list-group-body';
+    groupItems.forEach(({ item, i }) => body.append(makeRow(item, i)));
+
+    wrap.append(head, body);
+    return wrap;
   }
 
   function render() {
     if (drag) drag.cleanup(false);
+    const renameSnap = snapshotActiveRename();
     el.textContent = '';
-    items().forEach((item, i) => el.append(makeRow(item, i)));
+    const list = items();
+    const groups = opts.getGroups ? (opts.getGroups() || []) : [];
+    const groupedAny = groups.length > 0 || list.some((it) => it.group);
+
+    if (!groupedAny) {
+      list.forEach((item, i) => el.append(makeRow(item, i)));
+    } else {
+      const orderGroups = [...groups];
+      for (const it of list) {
+        if (it.group && !orderGroups.includes(it.group)) orderGroups.push(it.group);
+      }
+      const ungrouped = [];
+      const byGroup = new Map(orderGroups.map((g) => [g, []]));
+      list.forEach((item, i) => {
+        if (item.group && byGroup.has(item.group)) byGroup.get(item.group).push({ item, i });
+        else ungrouped.push({ item, i });
+      });
+      if (opts.onMoveToGroup) {
+        const dropTop = document.createElement('div');
+        dropTop.className = 'list-ungrouped-drop';
+        dropTop.textContent = opts.ungroupedLabel || 'Без группы';
+        el.append(dropTop);
+      }
+      ungrouped.forEach(({ item, i }) => el.append(makeRow(item, i)));
+      for (const g of orderGroups) el.append(makeGroupBlock(g, byGroup.get(g) || []));
+    }
+
     updateSelection();
+    restoreActiveRename(renameSnap);
   }
 
   function updateSelection() {
     const sel = opts.getSelectedId();
-    for (const row of el.children) {
+    for (const row of el.querySelectorAll('.ch')) {
       const on = row.dataset.id === sel;
       row.classList.toggle('selected', on);
-      if (on) row.scrollIntoView({ block: 'nearest' });
+      if (on) {
+        const grp = row.closest('.list-group');
+        if (grp && grp.classList.contains('collapsed') && !opts.preserveCollapsed) {
+          // Если выбрали свёрнутую строку извне, оставляем свернутой до явного открытия; scrollIntoView только если видима.
+        }
+        if (!grp || !grp.classList.contains('collapsed')) row.scrollIntoView({ block: 'nearest' });
+      }
     }
   }
 
   function startDrag(e, row, item) {
-    if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('input') || row.querySelector('input')) return;
+    if (e.detail >= 2 || e.button !== 0 || e.pointerType === 'touch' || e.target.closest('input, button') || row.querySelector('input')) return;
     if (drag) drag.cleanup(false);
-    const d = { id: item.id, row, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, active: false, to: -1 };
+    const d = { id: item.id, row, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, active: false, to: -1, targetGroup: null, moveToGroup: undefined };
     const onMove = (ev) => {
       if (ev.pointerId !== d.pointerId) return;
       if (!d.active) {
@@ -62,9 +204,38 @@ export function createList(opts) {
       if (ev.clientX < er.left - 80 || ev.clientX > er.right + 80 || ev.clientY < er.top - 48 || ev.clientY > er.bottom + 48) {
         clearDropMarks();
         d.to = -1;
+        d.targetGroup = null;
+        d.moveToGroup = undefined;
         return;
       }
-      const rows = [...el.querySelectorAll('.ch')];
+
+      clearDropMarks();
+      d.to = -1;
+      d.targetGroup = null;
+      d.moveToGroup = undefined;
+
+      // Сначала проверяем попадание прямо в зону «Без группы» или в заголовок группы
+      const ungroupedDrop = el.querySelector('.list-ungrouped-drop');
+      if (ungroupedDrop) {
+        const ur = ungroupedDrop.getBoundingClientRect();
+        if (ur.height > 0 && ev.clientY >= ur.top && ev.clientY <= ur.bottom) {
+          ungroupedDrop.classList.add('drop-into');
+          d.targetGroup = '';
+          return;
+        }
+      }
+      if (opts.onMoveToGroup) {
+        for (const h of el.querySelectorAll('.list-group-head')) {
+          const hr = h.getBoundingClientRect();
+          if (ev.clientY >= hr.top && ev.clientY <= hr.bottom) {
+            h.classList.add('drop-into');
+            d.targetGroup = h.dataset.group || '';
+            return;
+          }
+        }
+      }
+
+      const rows = [...el.querySelectorAll('.ch')].filter((rEl) => rEl.offsetParent !== null);
       if (!rows.length) return;
       let hit = rows[0];
       let best = Infinity;
@@ -79,11 +250,12 @@ export function createList(opts) {
       const idx = indexOf(hit.dataset.id);
       let to = idx + (after ? 1 : 0);
       if (from < to) to -= 1;
-      clearDropMarks();
-      if (from < 0 || idx < 0 || to === from) {
-        d.to = -1;
-      } else {
+      const list = items();
+      const srcGroup = (list[from] && list[from].group) || '';
+      const dstGroup = (list[idx] && list[idx].group) || '';
+      if (from >= 0 && idx >= 0 && (to !== from || (opts.onMoveToGroup && srcGroup !== dstGroup))) {
         d.to = to;
+        d.moveToGroup = opts.onMoveToGroup && srcGroup !== dstGroup ? (dstGroup || null) : undefined;
         hit.classList.add(after ? 'drop-after' : 'drop-before');
       }
     };
@@ -103,9 +275,15 @@ export function createList(opts) {
       row.classList.remove('dragging');
       document.body.classList.remove('reordering');
       if (d.active) suppressClickUntil = Date.now() + 250;
-      if (commit && d.active && d.to >= 0) {
+      if (commit && d.active) {
         try {
-          await opts.onReorder(d.id, d.to);
+          if (d.targetGroup !== null && opts.onMoveToGroup) {
+            await opts.onMoveToGroup(d.id, d.targetGroup || null);
+          } else if (d.to >= 0 || d.moveToGroup !== undefined) {
+            if (d.moveToGroup !== undefined && opts.onMoveToGroup) await opts.onMoveToGroup(d.id, d.moveToGroup);
+            const curFrom = indexOf(d.id);
+            if (d.to >= 0 && d.to !== curFrom) await opts.onReorder(d.id, d.to);
+          }
         } catch (err) {
           opts.onError(err);
         }
@@ -160,12 +338,26 @@ export function createList(opts) {
       row.append(star);
     }
 
-    row.addEventListener('click', () => {
-      if (Date.now() < suppressClickUntil) return;
+    row.addEventListener('click', (e) => {
+      if (Date.now() < suppressClickUntil || row.querySelector('input')) return;
       opts.onOpen(item.id);
-      el.focus();
+      if (e.detail < 2) el.focus();
     });
-    row.addEventListener('dblclick', () => startRename(row, item));
+    row.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      startRename(row, item);
+    });
+    row.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'touch' || e.isPrimary === false || row.querySelector('input')) return;
+      const now = Date.now();
+      const key = `row:${item.id}`;
+      if (lastTouchTap && lastTouchTap.key === key && now - lastTouchTap.t <= 360 && Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y) < 26) {
+        lastTouchTap = null;
+        startRename(row, item);
+      } else {
+        lastTouchTap = { key, t: now, x: e.clientX, y: e.clientY };
+      }
+    });
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       opts.onContext(item, e.clientX, e.clientY);
@@ -175,22 +367,28 @@ export function createList(opts) {
     return row;
   }
 
-  function startRename(row, item) {
+  function startRename(row, item, restored) {
     const titleEl = row.querySelector('.title');
     if (!titleEl || row.querySelector('input')) return;
 
     const input = document.createElement('input');
     input.className = 'rename';
-    input.value = item.title;
+    input.value = restored ? restored.value : item.title;
     input.maxLength = 200;
     titleEl.replaceWith(input);
     input.focus();
-    input.select();
+    if (restored) {
+      try { input.setSelectionRange(restored.start, restored.end); } catch { input.select(); }
+    } else {
+      input.select();
+    }
 
     let done = false;
+    activeRenameCleanup = () => { done = true; };
     const finish = async (commit, refocus) => {
       if (done) return;
       done = true;
+      activeRenameCleanup = null;
       const value = input.value.trim();
       if (commit && value && value !== item.title) {
         try {
@@ -203,6 +401,9 @@ export function createList(opts) {
       if (refocus) el.focus();
     };
 
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('dblclick', (e) => e.stopPropagation());
+    input.addEventListener('pointerdown', (e) => e.stopPropagation());
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') {
@@ -216,10 +417,71 @@ export function createList(opts) {
     input.addEventListener('blur', () => finish(true, false));
   }
 
+  function startGroupRename(head, groupName, restored) {
+    const titleEl = head.querySelector('.group-title');
+    if (!titleEl || head.querySelector('input') || !opts.onRenameGroup) return;
+
+    const input = document.createElement('input');
+    input.className = 'rename';
+    input.dataset.renameGroup = groupName;
+    input.value = restored ? restored.value : groupName;
+    input.maxLength = 80;
+    titleEl.replaceWith(input);
+    input.focus();
+    if (restored) {
+      try { input.setSelectionRange(restored.start, restored.end); } catch { input.select(); }
+    } else {
+      input.select();
+    }
+
+    let done = false;
+    activeRenameCleanup = () => { done = true; };
+    const finish = async (commit) => {
+      if (done) return;
+      done = true;
+      activeRenameCleanup = null;
+      const value = input.value.trim();
+      if (commit && value && value !== groupName) {
+        try {
+          await opts.onRenameGroup(groupName, value);
+        } catch (err) {
+          opts.onError(err);
+        }
+      }
+      render();
+    };
+
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('dblclick', (e) => e.stopPropagation());
+    input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+
   function renameById(id) {
-    const row = [...el.children].find((r) => r.dataset.id === id);
+    const row = [...el.querySelectorAll('.ch')].find((r) => r.dataset.id === id);
     const item = items().find((c) => c.id === id);
-    if (row && item) startRename(row, item);
+    if (!row || !item) return;
+    const grp = row.closest('.list-group');
+    if (grp && grp.classList.contains('collapsed')) {
+      grp.classList.remove('collapsed');
+      if (opts.onToggleGroup) opts.onToggleGroup(grp.dataset.group, false);
+    }
+    startRename(row, item);
+  }
+
+  function renameGroup(groupName) {
+    const head = [...el.querySelectorAll('.list-group-head')].find((h) => h.dataset.group === groupName);
+    if (head) startGroupRename(head, groupName);
   }
 
   el.addEventListener('keydown', (e) => {
@@ -257,5 +519,5 @@ export function createList(opts) {
     }
   });
 
-  return { render, updateSelection, renameById, el };
+  return { render, updateSelection, renameById, renameGroup, el };
 }

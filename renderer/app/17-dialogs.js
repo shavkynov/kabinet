@@ -138,3 +138,74 @@ function wireTemplates() {
   enterConfirms($('#textDialog'), $('#textDialogInput'));
 }
 
+/** Встроенное редактирование любого текстового элемента по месту (по Enter/blur сохраняет, по Esc отменяет). */
+function startInlineEdit(targetEl, { value, maxLength = 200, multiline = false, placeholder = '', className = '', onCommit } = {}) {
+  if (!targetEl || !targetEl.parentNode || targetEl.dataset.editing === '1') return;
+  targetEl.dataset.editing = '1';
+  const prevHidden = targetEl.hidden;
+  targetEl.hidden = true;
+
+  const inp = document.createElement(multiline ? 'textarea' : 'input');
+  if (!multiline) inp.type = 'text';
+  inp.className = 'inline-rename' + (className ? ` ${className}` : '');
+  inp.value = String(value ?? '');
+  if (maxLength) inp.maxLength = maxLength;
+  if (placeholder) inp.placeholder = placeholder;
+  if (multiline) inp.rows = 4;
+  inp.autocomplete = 'off';
+  inp.spellcheck = false;
+  targetEl.parentNode.insertBefore(inp, targetEl.nextSibling);
+  inp.focus();
+  inp.select();
+
+  let done = false;
+  const finish = async (commit) => {
+    if (done) return;
+    done = true;
+    delete targetEl.dataset.editing;
+    const raw = inp.value;
+    inp.remove();
+    targetEl.hidden = prevHidden;
+    if (commit && onCommit) await onCommit(raw.trim());
+  };
+
+  for (const ev of ['click', 'dblclick', 'mousedown', 'pointerdown']) {
+    inp.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && (!multiline || e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      finish(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+    }
+  });
+  inp.addEventListener('blur', () => finish(true));
+}
+
+/** Двойной клик мышью + двойной тап на тач-экране (Android). */
+function bindDoubleActivate(el, fn, shouldHandle = () => true) {
+  if (!el) return;
+  let lastTap = null;
+  el.addEventListener('dblclick', (e) => {
+    if (!shouldHandle(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fn(e);
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (e.pointerType !== 'touch' || e.isPrimary === false || !shouldHandle(e)) return;
+    const now = Date.now();
+    if (lastTap && now - lastTap.t <= 360 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 26) {
+      lastTap = null;
+      e.preventDefault();
+      e.stopPropagation();
+      fn(e);
+    } else {
+      lastTap = { t: now, x: e.clientX, y: e.clientY };
+    }
+  });
+}
+

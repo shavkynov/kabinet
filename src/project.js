@@ -119,8 +119,8 @@ function cleanComments(list) {
   }
   return out;
 }
-const ITEM_KEYS = new Set(['id', 'title', 'icon']);
-const TRASH_KEYS = new Set(['tid', 'kind', 'id', 'title', 'index', 'file', 'deleted', 'icon', 'goal', 'marker', 'synopsis', 'notes']);
+const ITEM_KEYS = new Set(['id', 'title', 'icon', 'group']);
+const TRASH_KEYS = new Set(['tid', 'kind', 'id', 'title', 'index', 'file', 'deleted', 'icon', 'group', 'goal', 'marker', 'synopsis', 'notes']);
 // Служебные поля записи корзины: при возврате в список они не переносятся.
 const TRASH_OWN = new Set(['tid', 'kind', 'id', 'title', 'index', 'file', 'deleted']);
 
@@ -162,7 +162,7 @@ function loadMeta(dir) {
       if (comments.length) chapter.comments = comments;
       return carryUnknown(c, chapter, CHAPTER_KEYS);
     });
-  for (const k of Object.values(KINDS)) {
+  for (const [kindKey, k] of Object.entries(KINDS)) {
     const src = Array.isArray(meta[k.list]) ? meta[k.list] : [];
     meta[k.list] = src
       .filter((c) => c && typeof c.id === 'string' && ID_RE.test(c.id))
@@ -170,6 +170,10 @@ function loadMeta(dir) {
         const item = { id: c.id, title: cleanTitle(c.title) || tr('Без названия') };
         const icon = cleanIcon(c.icon);
         if (icon) item.icon = icon;
+        if (kindKey === 'note') {
+          const group = cleanGroup(c.group);
+          if (group) item.group = group;
+        }
         return carryUnknown(c, item, ITEM_KEYS);
       });
   }
@@ -188,6 +192,10 @@ function loadMeta(dir) {
       };
       const icon = cleanIcon(e.icon);
       if (icon) out.icon = icon;
+      if (e.kind === 'note') {
+        const group = cleanGroup(e.group);
+        if (group) out.group = group;
+      }
       const goal = cleanGoal(e.goal);
       if (goal) out.goal = goal;
       if (MARKERS.includes(e.marker)) out.marker = e.marker;
@@ -211,6 +219,12 @@ function loadMeta(dir) {
   else delete meta.words;
   if (Array.isArray(meta.customIcons)) meta.customIcons = cleanCustomIcons(meta.customIcons);
   else delete meta.customIcons;
+  const noteGroups = cleanNoteGroups([
+    ...(Array.isArray(meta.noteGroups) ? meta.noteGroups : []),
+    ...meta.notes.map((n) => n.group).filter(Boolean),
+  ]);
+  if (noteGroups.length) meta.noteGroups = noteGroups;
+  else delete meta.noteGroups;
   const deadline = cleanDeadline(meta.deadline);
   if (deadline) meta.deadline = deadline;
   else delete meta.deadline;
@@ -251,6 +265,25 @@ function cleanIcon(value) {
     return IMAGE_RE.test(file) ? `img:${file}` : null;
   }
   return v.length <= 16 ? v : null;
+}
+
+function cleanGroup(value) {
+  if (typeof value !== 'string') return null;
+  const g = cleanTitle(value).slice(0, 80);
+  return g || null;
+}
+
+function cleanNoteGroups(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list) {
+    const g = cleanGroup(raw);
+    if (g && !out.includes(g)) {
+      out.push(g);
+      if (out.length >= 60) break;
+    }
+  }
+  return out;
 }
 
 function cleanCustomIcons(list) {
@@ -301,7 +334,8 @@ function view(dir, meta) {
     characters: meta.characters.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null })),
     places: meta.places.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null })),
     items: meta.items.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null })),
-    notes: meta.notes.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null })),
+    notes: meta.notes.map((c) => ({ id: c.id, title: c.title, icon: c.icon ?? null, group: c.group ?? null })),
+    noteGroups: Array.isArray(meta.noteGroups) ? [...meta.noteGroups] : [],
     customIcons: Array.isArray(meta.customIcons) ? [...meta.customIcons] : [],
     templates: { character: [...meta.templates.character], place: [...meta.templates.place] },
     trash: meta.trash.slice().reverse().map((e) => ({
@@ -601,7 +635,7 @@ function emptyCardFor(meta, kind) {
   });
 }
 
-function addItem(dir, kind, afterId) {
+function addItem(dir, kind, afterId, group) {
   const k = kindOf(kind);
   const meta = loadMeta(dir);
   const list = meta[k.list];
@@ -609,11 +643,23 @@ function addItem(dir, kind, afterId) {
   const content = k.ext === 'json' ? JSON.stringify(emptyCardFor(meta, kind), null, 2) : '';
   writeFileAtomic(itemFile(dir, kind, id), content);
   let at = list.length;
+  let inheritGroup = null;
   if (afterId) {
     const i = list.findIndex((c) => c.id === afterId);
-    if (i >= 0) at = i + 1;
+    if (i >= 0) {
+      at = i + 1;
+      if (kind === 'note' && list[i].group) inheritGroup = list[i].group;
+    }
   }
-  list.splice(at, 0, { id, title: tr(k.title) });
+  const entry = { id, title: tr(k.title) };
+  if (kind === 'note') {
+    const g = group !== undefined ? cleanGroup(group) : inheritGroup;
+    if (g) {
+      entry.group = g;
+      meta.noteGroups = cleanNoteGroups([...(meta.noteGroups || []), g]);
+    }
+  }
+  list.splice(at, 0, entry);
   saveMeta(dir, meta);
   return { project: view(dir, meta), id };
 }
@@ -664,6 +710,69 @@ function setItemIcon(dir, kind, id, icon) {
 function setCustomIcons(dir, list) {
   const meta = loadMeta(dir);
   meta.customIcons = cleanCustomIcons(list);
+  saveMeta(dir, meta);
+  return view(dir, meta);
+}
+
+/** Группа заметки: null или пустая строка убирает заметку из группы. */
+function setItemGroup(dir, kind, id, group) {
+  if (kind !== 'note') throw new Error('Группы поддерживаются только для заметок.');
+  const meta = loadMeta(dir);
+  const i = itemIndex(meta, kind, id);
+  const clean = cleanGroup(group);
+  const item = meta.notes[i];
+  if (clean) {
+    item.group = clean;
+    meta.noteGroups = cleanNoteGroups([...(meta.noteGroups || []), clean]);
+  } else {
+    delete item.group;
+  }
+  saveMeta(dir, meta);
+  return view(dir, meta);
+}
+
+function addNoteGroup(dir, name) {
+  const g = cleanGroup(name);
+  if (!g) throw new Error('Введите название группы.');
+  const meta = loadMeta(dir);
+  const groups = Array.isArray(meta.noteGroups) ? [...meta.noteGroups] : [];
+  if (!groups.includes(g)) {
+    if (groups.length >= 60) throw new Error('Слишком много групп.');
+    groups.push(g);
+  }
+  meta.noteGroups = groups;
+  saveMeta(dir, meta);
+  return view(dir, meta);
+}
+
+function renameNoteGroup(dir, oldName, newName) {
+  const from = cleanGroup(oldName);
+  const to = cleanGroup(newName);
+  if (!from || !to) throw new Error('Введите название группы.');
+  const meta = loadMeta(dir);
+  const groups = Array.isArray(meta.noteGroups) ? [...meta.noteGroups] : [];
+  const nextGroups = [];
+  for (const g of groups) {
+    const mapped = g === from ? to : g;
+    if (!nextGroups.includes(mapped)) nextGroups.push(mapped);
+  }
+  if (!nextGroups.includes(to)) nextGroups.push(to);
+  if (nextGroups.length) meta.noteGroups = nextGroups;
+  else delete meta.noteGroups;
+  for (const n of meta.notes) if (n.group === from) n.group = to;
+  for (const e of meta.trash) if (e.kind === 'note' && e.group === from) e.group = to;
+  saveMeta(dir, meta);
+  return view(dir, meta);
+}
+
+function deleteNoteGroup(dir, name) {
+  const g = cleanGroup(name);
+  if (!g) return view(dir, loadMeta(dir));
+  const meta = loadMeta(dir);
+  const groups = (meta.noteGroups || []).filter((x) => x !== g);
+  if (groups.length) meta.noteGroups = groups;
+  else delete meta.noteGroups;
+  for (const n of meta.notes) if (n.group === g) delete n.group;
   saveMeta(dir, meta);
   return view(dir, meta);
 }
@@ -1028,6 +1137,10 @@ module.exports = {
   renameProject,
   moveItem,
   setItemIcon,
+  setItemGroup,
+  addNoteGroup,
+  renameNoteGroup,
+  deleteNoteGroup,
   setCustomIcons,
   deleteItem,
   itemTitle,

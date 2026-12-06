@@ -19,6 +19,7 @@ function init() {
     openConsent,
   });
   initEditor2();
+  initNoteEditor();
   wireRightPanel();
   wireComments();
   wireSearch();

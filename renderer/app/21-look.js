@@ -22,8 +22,11 @@ const DEFAULT_SETTINGS = {
   theme: 'system',
   paper: 'none',
   font: 'iowan',
+  noteFont: 'same',
   size: 20,
+  noteSize: 15,
   line: 1.7,
+  noteLine: 1.55,
   width: 720,
   para: 'space',
   grain: 35,        // 0..100
@@ -51,7 +54,9 @@ const DEFAULT_SETTINGS = {
 // Допустимые значения для чисел, которые можно вписать вручную (шире, чем у ползунков).
 const LIMITS = {
   size: { min: 8, max: 72, decimals: 0, step: 1 },
+  noteSize: { min: 10, max: 36, decimals: 0, step: 1 },
   line: { min: 1, max: 3, decimals: 2, step: 0.05 },
+  noteLine: { min: 1.1, max: 2.6, decimals: 2, step: 0.05 },
   width: { min: 300, max: 1600, decimals: 0, step: 20 },
   grain: { min: 0, max: 100, decimals: 0, step: 1 },
   volume: { min: 0, max: 100, decimals: 0, step: 1 },
@@ -59,13 +64,16 @@ const LIMITS = {
 };
 
 const FONTS = {
-  iowan: '"Iowan Old Style", "Palatino", "Palatino Linotype", Cambria, Georgia, serif',
-  palatino: '"Palatino", "Palatino Linotype", Georgia, serif',
-  georgia: 'Georgia, "Times New Roman", serif',
+  iowan: '"Iowan Old Style", "Palatino", "Palatino Linotype", Cambria, "KabinetGeorgiaDigits", Georgia, "Noto Serif", serif',
+  palatino: '"Palatino", "Palatino Linotype", "KabinetGeorgiaDigits", Georgia, serif',
+  georgia: '"KabinetGeorgiaDigits", Georgia, "Times New Roman", serif',
   times: '"Times New Roman", Times, serif',
   typewriter: '"American Typewriter", "Courier New", monospace',
-  courier: '"Courier New", Courier, monospace',
-  sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif',
+  courier: '"Courier New", "Droid Sans Mono", Courier, monospace',
+  sans: '-apple-system, BlinkMacSystemFont, Roboto, "Segoe UI", "Helvetica Neue", sans-serif',
+  robotoLight: '"sans-serif-light", Roboto, "Helvetica Neue", sans-serif',
+  robotoMedium: '"sans-serif-medium", Roboto, "Helvetica Neue", sans-serif',
+  condensed: '"sans-serif-condensed", "Arial Narrow", sans-serif',
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -113,6 +121,9 @@ function loadSettings() {
     if (typeof raw.font === 'string' && (Object.hasOwn(FONTS, raw.font) || raw.font.startsWith('custom:'))) {
       s.font = raw.font;
     }
+    if (typeof raw.noteFont === 'string' && (raw.noteFont === 'same' || raw.noteFont === 'ui' || Object.hasOwn(FONTS, raw.noteFont) || raw.noteFont.startsWith('custom:'))) {
+      s.noteFont = raw.noteFont;
+    }
     for (const key of Object.keys(LIMITS)) {
       s[key] = clampNum(raw[key], LIMITS[key].min, LIMITS[key].max, s[key]);
     }
@@ -147,14 +158,20 @@ function cleanFontName(name) {
 }
 
 // Полная цепочка шрифтов для текста: имя из системы > выбранный из списка > запасные.
-function fontStack() {
+function fontStack(fontKey = settings.font) {
   let base = FONTS.iowan;
-  if (Object.hasOwn(FONTS, settings.font)) {
-    base = FONTS[settings.font];
-  } else if (customFonts.has(settings.font)) {
-    base = `"${customFonts.get(settings.font)}", Georgia, serif`;
+  if (Object.hasOwn(FONTS, fontKey)) {
+    base = FONTS[fontKey];
+  } else if (customFonts.has(fontKey)) {
+    base = `"${customFonts.get(fontKey).css}", "KabinetGeorgiaDigits", Georgia, serif`;
   }
-  return settings.fontName ? `"${settings.fontName}", ${base}` : base;
+  return fontKey === settings.font && settings.fontName ? `"${settings.fontName}", ${base}` : base;
+}
+
+function noteFontStack() {
+  if (settings.noteFont === 'ui') return 'var(--font-ui)';
+  if (!settings.noteFont || settings.noteFont === 'same') return fontStack();
+  return fontStack(settings.noteFont);
 }
 
 // Показываем число в поле так, как оно хранится: без лишних нулей у целых.
@@ -167,6 +184,9 @@ function applySettings() {
   root.style.setProperty('--font-text', fontStack());
   root.style.setProperty('--text-size', `${settings.size}px`);
   root.style.setProperty('--text-line', String(settings.line));
+  root.style.setProperty('--font-note', noteFontStack());
+  root.style.setProperty('--note-size', `${settings.noteSize}px`);
+  root.style.setProperty('--note-line', String(settings.noteLine));
   root.style.setProperty('--column-w', `${settings.width}px`);
   root.style.setProperty('--grain-level', String(settings.grain / 100));
   root.dataset.paper = settings.paper;
@@ -218,6 +238,7 @@ function applySettings() {
     lastMarks = settings.marks;
     lastMarksSpaces = settings.marksSpaces;
     for (const ed of [editor, editor2]) if (ed) refreshMarks(ed);
+    if (typeof editorNote !== 'undefined' && editorNote) refreshMarks(editorNote);
   }
   document.documentElement.setAttribute('spellcheck', settings.spellOn ? 'true' : 'false');
   document.body.classList.toggle('links-off', !settings.links);
@@ -246,6 +267,10 @@ function applySettings() {
 
   if ([...$('#setFont').options].some((o) => o.value === settings.font)) {
     $('#setFont').value = settings.font;
+  }
+  const noteFontSel = $('#setNoteFont');
+  if (noteFontSel && [...noteFontSel.options].some((o) => o.value === settings.noteFont)) {
+    noteFontSel.value = settings.noteFont;
   }
   $('#btnRemoveFont').hidden = !customFonts.has(settings.font);
 

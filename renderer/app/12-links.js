@@ -19,6 +19,7 @@ async function reloadSpellSkip() {
   let words = [];
   try { words = project ? await api.getDictionary() : []; } catch { /* без словаря */ }
   for (const ed of [editor, editor2]) if (ed) setSpellSkipWords(ed, words);
+  if (typeof editorNote !== 'undefined' && editorNote) setSpellSkipWords(editorNote, words);
 }
 window.addEventListener('kabinet:dict-changed', reloadSpellSkip);
 
@@ -26,6 +27,9 @@ function applyLinks() {
   reloadSpellSkip();
   for (const ed of [editor, editor2]) {
     if (ed) setNameLinks(ed, settings.links ? cardIdx.filter((c) => kindEnabled(c.kind)) : []);
+  }
+  if (typeof editorNote !== 'undefined' && editorNote) {
+    setNameLinks(editorNote, settings.links ? cardIdx.filter((c) => kindEnabled(c.kind)) : []);
   }
 }
 
@@ -85,6 +89,7 @@ async function unbindWord(card, word) {
 
 function ignoreSpellWordAll(w) {
   for (const ed of [editor, editor2]) if (ed) ignoreSpellWord(ed, w);
+  if (typeof editorNote !== 'undefined' && editorNote) ignoreSpellWord(editorNote, w);
 }
 
 // Правый клик в тексте: главный процесс присылает подсказки орфографии, а меню рисуем сами.
@@ -93,7 +98,8 @@ function onNativeContext(p) {
   closeMenu();
   const target = document.elementFromPoint(p.x, p.y);
   const pm = target && target.closest && target.closest('.ProseMirror');
-  const activeEd = pm && typeof editor2 !== 'undefined' && editor2 && editor2.view && editor2.view.dom === pm ? editor2 : editor;
+  const activeEd = pm && typeof editor2 !== 'undefined' && editor2 && editor2.view && editor2.view.dom === pm ? editor2
+    : (pm && typeof editorNote !== 'undefined' && editorNote && editorNote.view && editorNote.view.dom === pm ? editorNote : editor);
   const inEditor = !!(pm && activeEd && activeEd.isEditable);
   const isMainEd = activeEd === editor;
   const groups = [];

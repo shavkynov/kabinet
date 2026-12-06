@@ -675,3 +675,45 @@ test('setCustomIcons, SVG-иконки и слияние customIcons через 
   assert.ok(mergedBuf);
   assert.deepEqual(JSON.parse(mergedBuf.toString('utf8')).customIcons, ['🐺', imgIcon, '🦊']);
 });
+
+test('группировка заметок: создание, перемещение, наследование, переименование, корзина и слияние', () => {
+  const { mergeMeta } = require('../src/meta-merge');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kab-ngrp-'));
+  project.createProject(dir, 'Заметки');
+
+  let v = project.addNoteGroup(dir, 'Персонажи');
+  assert.deepEqual(v.noteGroups, ['Персонажи']);
+
+  const n1 = project.addItem(dir, 'note', null, 'Персонажи');
+  assert.equal(n1.project.notes[0].group, 'Персонажи');
+
+  // следующая после сгруппированной заметки наследует её группу
+  const n2 = project.addItem(dir, 'note', n1.id);
+  assert.equal(n2.project.notes[1].group, 'Персонажи');
+
+  v = project.renameNoteGroup(dir, 'Персонажи', 'Идеи');
+  assert.deepEqual(v.noteGroups, ['Идеи']);
+  assert.deepEqual(v.notes.map((n) => n.group), ['Идеи', 'Идеи']);
+
+  // удаление в корзину и восстановление сохраняют группу
+  v = project.deleteItem(dir, 'note', n1.id);
+  assert.equal(v.notes.length, 1);
+  const restored = project.restoreTrash(dir, v.trash[0].tid);
+  assert.equal(restored.project.notes[0].group, 'Идеи');
+
+  // расформирование группы оставляет заметки без группы
+  v = project.deleteNoteGroup(dir, 'Идеи');
+  assert.deepEqual(v.noteGroups, []);
+  assert.deepEqual(v.notes.map((n) => n.group), [null, null]);
+
+  v = project.setItemGroup(dir, 'note', n2.id, 'Финал');
+  assert.deepEqual(v.noteGroups, ['Финал']);
+  assert.equal(project.openProject(dir).notes.find((n) => n.id === n2.id).group, 'Финал');
+
+  const merged = mergeMeta(
+    Buffer.from(JSON.stringify({ name: 'P', chapters: [], notes: [], noteGroups: ['Локальная'] })),
+    Buffer.from(JSON.stringify({ name: 'P', chapters: [], notes: [{ id: 'aaaaaa', title: 'A', group: 'Из заметки' }], noteGroups: ['Удалённая'] })),
+  );
+  const parsed = JSON.parse(merged.toString('utf8'));
+  assert.deepEqual(parsed.noteGroups, ['Локальная', 'Удалённая', 'Из заметки']);
+});

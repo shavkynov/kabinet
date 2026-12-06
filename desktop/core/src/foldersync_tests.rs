@@ -89,6 +89,11 @@ fn meta_merge_keeps_remote_chapters_and_does_not_revive_trashed() {
     let ci_remote = r#"{"name":"P","chapters":[],"customIcons":["🦊","img:abcdef12.png","🐺"]}"#.as_bytes();
     let ci_merged: Value = serde_json::from_slice(&merge_meta(ci_local, ci_remote).unwrap()).unwrap();
     assert_eq!(ci_merged["customIcons"], json!(["🦊", "img:abcdef12.png", "🐺"]));
+
+    let ng_local = r#"{"name":"P","chapters":[],"noteGroups":["Локальная"]}"#.as_bytes();
+    let ng_remote = r#"{"name":"P","chapters":[],"notes":[{"id":"aaaaaa","title":"A","group":"Из заметки"}],"noteGroups":["Удалённая"]}"#.as_bytes();
+    let ng_merged: Value = serde_json::from_slice(&merge_meta(ng_local, ng_remote).unwrap()).unwrap();
+    assert_eq!(ng_merged["noteGroups"], json!(["Локальная", "Удалённая", "Из заметки"]));
 }
 
 /// Слияние слов словаря в конфликтной ветке: сохранение меты между чтением и записью не должно теряться.

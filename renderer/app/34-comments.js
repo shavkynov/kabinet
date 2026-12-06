@@ -267,6 +267,8 @@ function renderComments() {
       tx.className = 'cmt-text';
       tx.setAttribute('translate', 'no');
       tx.textContent = c.text;
+      tx.title = t('Двойной клик — изменить');
+      tx.addEventListener('dblclick', (e) => { e.stopPropagation(); commentAction(c.id, 'edit'); });
       item.append(tx, cmtActs(c.lost ? [['attach', 'Привязать'], ['edit', 'Изменить'], ['del', 'Удалить']] : [['edit', 'Изменить'], ['del', 'Удалить']]));
     }
     box.append(item);
