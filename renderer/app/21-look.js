@@ -272,6 +272,14 @@ function applySettings() {
   if (noteFontSel && [...noteFontSel.options].some((o) => o.value === settings.noteFont)) {
     noteFontSel.value = settings.noteFont;
   }
+  const qNoteFont = $('#quickNoteFont');
+  if (qNoteFont && [...qNoteFont.options].some((o) => o.value === settings.noteFont)) {
+    qNoteFont.value = settings.noteFont;
+  }
+  if ($('#quickNoteSize')) $('#quickNoteSize').value = String(settings.noteSize);
+  if ($('#quickNoteSizeVal')) $('#quickNoteSizeVal').textContent = `${fmt('noteSize', settings.noteSize)} px`;
+  if ($('#quickNoteLine')) $('#quickNoteLine').value = String(settings.noteLine);
+  if ($('#quickNoteLineVal')) $('#quickNoteLineVal').textContent = fmt('noteLine', settings.noteLine);
   $('#btnRemoveFont').hidden = !customFonts.has(settings.font);
 
   for (const key of Object.keys(LIMITS)) {

@@ -155,18 +155,16 @@ function startInlineEdit(targetEl, { value, maxLength = 200, multiline = false, 
   inp.autocomplete = 'off';
   inp.spellcheck = false;
   targetEl.parentNode.insertBefore(inp, targetEl.nextSibling);
-  inp.focus();
-  inp.select();
 
   let done = false;
-  const finish = async (commit) => {
+  const finish = async (commit, viaEnter = false) => {
     if (done) return;
     done = true;
     delete targetEl.dataset.editing;
     const raw = inp.value;
     inp.remove();
     targetEl.hidden = prevHidden;
-    if (commit && onCommit) await onCommit(raw.trim());
+    if (commit && onCommit) await onCommit(raw.trim(), viaEnter);
   };
 
   for (const ev of ['click', 'dblclick', 'mousedown', 'pointerdown']) {
@@ -176,13 +174,15 @@ function startInlineEdit(targetEl, { value, maxLength = 200, multiline = false, 
     e.stopPropagation();
     if (e.key === 'Enter' && (!multiline || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      finish(true);
+      finish(true, true);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      finish(false);
+      finish(false, false);
     }
   });
-  inp.addEventListener('blur', () => finish(true));
+  inp.addEventListener('blur', () => finish(true, false));
+  inp.focus();
+  inp.select();
 }
 
 /** Двойной клик мышью + двойной тап на тач-экране (Android). */

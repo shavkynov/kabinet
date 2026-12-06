@@ -378,14 +378,26 @@ function toggleSound() {
   setStatus('ok', settings.soundOn ? 'Звуки включены' : 'Звуки выключены');
 }
 
+let lastRichFocus = 'chapter';
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('focusin', (e) => {
+    if (!e.target || !e.target.closest) return;
+    if (e.target.closest('#noteEditor')) lastRichFocus = 'note';
+    else if (e.target.closest('#editor')) lastRichFocus = 'chapter';
+  });
+}
+
 function fixChapterTypography() {
-  if (!project || !currentId || !isTextKind(currentKind) || !editor.isEditable) {
+  const noteReady = !!(project && typeof noteId !== 'undefined' && noteId && typeof editorNote !== 'undefined' && editorNote && editorNote.isEditable);
+  const chapReady = !!(project && currentId && isTextKind(currentKind) && editor && editor.isEditable);
+  const targetEd = noteReady && (lastRichFocus === 'note' || !chapReady) ? editorNote : (chapReady ? editor : null);
+  if (!targetEd) {
     showError(t('Откройте главу или заметку, чтобы привести в порядок её типографику.'));
     return;
   }
   // Галочка «Убирать пустые строки между абзацами» отвечает только за пустые абзацы. Режим «Абзацы» (отступ или красная строка)
   // типографика не трогает: раньше она включала красную строку сама, и выключить это было нечем.
-  const { fixed, removed } = fixDocTypography(editor, { quotes: true, dashes: true, nbsp: settings.typoNbsp, tidy: true, dropEmpty: settings.typoLayout, keepEmpty: settings.typoKeep });
+  const { fixed, removed } = fixDocTypography(targetEd, { quotes: true, dashes: true, nbsp: settings.typoNbsp, tidy: true, dropEmpty: settings.typoLayout, keepEmpty: settings.typoKeep });
   const parts = [];
   if (fixed) parts.push(t('исправлено мест — {0}', fixed));
   if (removed) parts.push(t('убрано пустых строк между абзацами — {0}', removed));

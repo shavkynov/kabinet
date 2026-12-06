@@ -187,6 +187,7 @@ async function leaveProject() {
   currentId = null;
   currentKind = null;
   applyMode('novel');
+  resetNote();
   clearChapMeta();
   resetPane2();
   await showStart();

@@ -46,6 +46,9 @@ test('отдельные настройки шрифта заметок и ре�
   assert.ok(notesJs.includes('initNoteEditor'));
   assert.ok(notesJs.includes('#noteFmtBar'));
   assert.ok(notesJs.includes('#btnNoteFont'));
+  assert.ok(!html.includes('noteEmpty') && !notesJs.includes('noteEmpty'));
+  assert.ok(css.includes('[data-sec="notetext"]:not(.has-note) { display: none; }'));
+  assert.match(html, /id="noteStyleBox"[\s\S]*id="noteFmtBar"[\s\S]*id="quickNoteFont"/);
 });
 
 test('двойной клик для редактирования: списки, заголовок заметки, проект, стикеры, поля и комментарии', () => {

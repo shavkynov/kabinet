@@ -211,12 +211,16 @@ async function renderBoard() {
       if (Date.now() < boardSuppressClickUntil || e.target.closest('input, textarea') || el.querySelector('input, textarea')) return;
       if (e.detail >= 2) { cancelClick(); return; }
       cancelClick();
-      clickTimer = setTimeout(() => {
-        clickTimer = 0;
+      const openNow = () => {
         if (el.querySelector('input, textarea')) return;
         closeBoard();
         openDoc('chapter', c.id);
-      }, 210);
+      };
+      if (e.target.closest('.st-title, .st-syn')) {
+        clickTimer = setTimeout(() => { clickTimer = 0; openNow(); }, 175);
+      } else {
+        openNow();
+      }
     });
     el.addEventListener('pointerdown', (e) => startBoardDrag(e, el, c, cards, grid));
     grid.append(el);
@@ -241,7 +245,7 @@ function wireBoard() {
       return;
     }
     clearTimeout(projTimer);
-    projTimer = setTimeout(() => { projTimer = 0; openBoard(); }, 210);
+    projTimer = setTimeout(() => { projTimer = 0; openBoard(); }, 175);
   });
   bindDoubleActivate(projBtn, () => {
     clearTimeout(projTimer);

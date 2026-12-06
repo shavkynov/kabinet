@@ -107,7 +107,6 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
     ta.addEventListener('change', () => { if (onCommit) onCommit(); }); // поле закончили править (потеря фокуса)
 
     if (onRename) {
-      let labClickTimer = 0;
       const startFieldRename = () => {
         if (lab.dataset.editing === '1') return;
         lab.dataset.editing = '1';
@@ -119,8 +118,6 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
         inp.value = lab.textContent;
         inp.autocomplete = 'off';
         head.insertBefore(inp, lab.nextSibling);
-        inp.focus();
-        inp.select();
         let done = false;
         const finish = (commit) => {
           if (done) return;
@@ -134,23 +131,24 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
             onRename(next);
           }
         };
+        for (const ev of ['click', 'dblclick', 'mousedown', 'pointerdown']) {
+          inp.addEventListener(ev, (e) => e.stopPropagation());
+        }
         inp.addEventListener('keydown', (e) => {
           e.stopPropagation();
           if (e.key === 'Enter') { e.preventDefault(); finish(true); }
           else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
         });
         inp.addEventListener('blur', () => finish(true));
+        inp.focus();
+        inp.select();
       };
-      lab.addEventListener('click', (e) => {
-        if (e.detail >= 2) { clearTimeout(labClickTimer); labClickTimer = 0; return; }
-        clearTimeout(labClickTimer);
-        labClickTimer = setTimeout(() => { labClickTimer = 0; ta.focus(); }, 180);
+      lab.addEventListener('click', () => {
+        if (lab.dataset.editing !== '1') ta.focus();
       });
       lab.addEventListener('dblclick', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        clearTimeout(labClickTimer);
-        labClickTimer = 0;
         startFieldRename();
       });
     } else {

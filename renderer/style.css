@@ -794,6 +794,7 @@ dialog label.radio { display: flex; align-items: center; color: var(--text); fon
 #paneChapter:not(.has-chapter) .rsec { display: none; } /* пока глава не открыта, пустые секции не нужны */
 #chapHint { margin: 4px 16px 8px; font-size: 12px; line-height: 1.45; }
 #paneChapter.has-chapter #chapHint { display: none; }
+#notesbar:has([data-sec="notetext"].has-note) #chapHint { display: none; }
 #notesResizer { margin-right: -2px; }
 body.notes-hidden #notesbar, body.notes-hidden #notesResizer { display: none; }
 body.focus-mode #notesResizer { display: none; }
@@ -1280,13 +1281,17 @@ body.focus-mode #status { bottom: 12px; }
 .list-group.collapsed > .list-group-head .chev::before { transform: rotate(-45deg); left: 0; top: 2px; }
 .list-group.collapsed > .list-group-body { display: none; }
 .list-group-body { padding-left: 10px; }
+.group-ic { flex: none; display: inline-flex; align-items: center; opacity: .7; }
 .group-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-count { font-size: 11px; opacity: .65; font-variant-numeric: tabular-nums; flex: none; }
 .group-plus {
   font: inherit; font-size: 15px; line-height: 1; width: 20px; height: 20px; padding: 0;
-  border: none; border-radius: 5px; background: none; color: var(--muted); opacity: .75; flex: none;
+  border: none; border-radius: 5px; background: none; color: var(--muted); opacity: 0; flex: none;
+  transition: opacity .12s, background-color .12s, color .12s;
 }
+.list-group-head:hover .group-plus, .group-plus:focus-visible { opacity: 1; }
 .group-plus:hover { background: var(--sel); color: var(--accent); opacity: 1; }
+.group-empty { padding: 4px 8px 6px; font-size: 11px; color: var(--muted); font-style: italic; opacity: .8; }
 .list-group-head input.rename {
   font: inherit; color: var(--text); background: var(--paper);
   border: 1px solid var(--accent); border-radius: 4px; padding: 1px 5px; flex: 1; min-width: 0; outline: none;
@@ -1295,7 +1300,7 @@ body.focus-mode #status { bottom: 12px; }
   display: none; padding: 4px 8px; margin-bottom: 4px; border-radius: 6px;
   border: 1px dashed var(--line); font-size: 11px; color: var(--muted); text-align: center;
 }
-body.reordering .list-ungrouped-drop { display: block; }
+.list.list-dragging-grouped > .list-ungrouped-drop { display: block; }
 .list-ungrouped-drop.drop-into { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
 /* встроенное редактирование по двойному клику */
@@ -1308,10 +1313,19 @@ body.reordering .list-ungrouped-drop { display: block; }
 .sec-head .inline-rename { flex: 1; font-size: 12px; }
 .inline-rename-proj { width: 100%; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 .board-head .inline-rename { flex: 1; font-family: var(--font-text); font-size: 24px; font-weight: 600; }
-.inline-rename-title { width: 100%; font-family: var(--font-text); font-size: 16px; font-weight: 600; color: var(--sticky-text); }
-.inline-rename-syn { width: 100%; font-family: var(--font-text); font-size: 13px; line-height: 1.4; resize: vertical; color: var(--sticky-text); }
+.sticky:has(.inline-rename) { transform: none; cursor: default; }
+.inline-rename-title {
+  width: 100%; font-family: var(--font-text); font-size: 16px; font-weight: 600;
+  color: var(--sticky-text); background: color-mix(in srgb, var(--paper) 55%, var(--sticky));
+}
+.inline-rename-syn {
+  width: 100%; font-family: var(--font-text); font-size: 13px; line-height: 1.4; resize: vertical;
+  color: var(--sticky-text); background: color-mix(in srgb, var(--paper) 55%, var(--sticky));
+}
 .inline-rename-field { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; flex: 1; }
 #noteTitle[title], #boardTitle[title], .cmt-text[title] { cursor: text; }
+#noteTitle[title] { padding: 1px 5px; border-radius: 4px; transition: background-color .12s, color .12s; }
+#noteTitle[title]:hover { background: color-mix(in srgb, var(--sel) 65%, transparent); color: var(--text); }
 .sec.collapsed > .sec-body { display: none; }
 #binder .list { flex: none; overflow: visible; min-height: 8px; }
 #binder .sec-body { padding-bottom: 6px; }
@@ -1390,30 +1404,47 @@ body.reordering .list-ungrouped-drop { display: block; }
 
 /* редактор заметки (TipTap) */
 .note-aa { font-size: 12px; font-weight: 600; width: 26px; font-family: var(--font-text); }
+.note-aa.on { background: var(--sel); color: var(--accent); }
+.note-close { font-size: 16px; line-height: 1; }
+[data-sec="notetext"]:not(.has-note) { display: none; }
+[data-sec="notetext"].has-note:not(.collapsed) { min-height: 140px; }
+.note-style-box {
+  display: flex; flex-direction: column; gap: 5px; padding: 7px 14px 8px;
+  border-bottom: 1px solid var(--line); background: var(--side); flex: none; font-size: 12px;
+}
+.note-style-row { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.note-style-row > span:first-child { flex: none; min-width: 66px; }
+.note-style-row select {
+  flex: 1; min-width: 0; font: inherit; font-size: 12px; color: var(--text);
+  background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px;
+}
+.note-style-row input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
+.note-style-val { flex: none; min-width: 36px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; font-size: 11px; }
 #noteFmtBar {
-  display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 12px;
-  border-bottom: 1px solid var(--line); background: var(--side); flex: none;
+  display: flex; flex-wrap: wrap; gap: 3px; padding: 0 0 6px; margin-bottom: 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent); flex: none;
 }
 #noteFmtBar button {
-  background: none; border: 1px solid transparent; color: var(--muted);
-  min-width: 24px; height: 22px; padding: 0 5px; border-radius: 5px; font-size: 12px; line-height: 1;
+  background: var(--paper); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); color: var(--muted);
+  min-width: 25px; height: 23px; padding: 0 6px; border-radius: 5px; font-size: 12px; line-height: 1;
 }
 #noteFmtBar button:hover { background: var(--sel); color: var(--text); }
-#noteFmtBar button.active { background: var(--sel); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+#noteFmtBar button.active { background: var(--sel); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 #noteFmtBar.disabled { opacity: .35; pointer-events: none; }
 .note-editor {
-  position: relative; flex: 1; min-height: 0; overflow-y: auto;
-  background: var(--paper); color: var(--text); padding: 8px 16px 14px;
+  position: relative; display: flex; flex-direction: column; flex: 1; min-height: 120px; overflow-y: auto;
+  background: var(--paper); color: var(--text); padding: 10px 16px 16px; cursor: text;
 }
 .note-editor.is-disabled { background: transparent; cursor: default; }
 .note-editor.is-empty::before,
 .note-editor.is-disabled::before {
   content: attr(data-placeholder); position: absolute; left: 16px; right: 16px; top: 10px;
   color: var(--muted); font-family: var(--font-note); font-size: var(--note-size); line-height: var(--note-line);
-  pointer-events: none; opacity: .72;
+  pointer-events: none; opacity: .65;
 }
 #noteEditor .ProseMirror {
-  min-height: 100%; font-family: var(--font-note); font-size: var(--note-size);
+  flex: 1 0 auto; min-height: 0; width: 100%; outline: none;
+  font-family: var(--font-note); font-size: var(--note-size);
   line-height: var(--note-line); font-variant-numeric: lining-nums;
 }
 #noteEditor .ProseMirror p { margin: 0 0 .55em; text-indent: 0 !important; }
