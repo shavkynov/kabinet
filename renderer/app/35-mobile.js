@@ -97,12 +97,19 @@ function wireMobileKeys() {
     bt.setAttribute('aria-label', t(title));
     bar.append(bt);
   }
+  const targetEditor = () => {
+    const a = document.activeElement;
+    if (a && a.closest && a.closest('#noteEditor') && typeof editorNote !== 'undefined' && editorNote && editorNote.isEditable) return editorNote;
+    if (a && a.closest && a.closest('#editor') && editor && editor.isEditable) return editor;
+    return null;
+  };
   $('#stage').insertBefore(bar, $('#toolbar'));
   bar.addEventListener('mousedown', (e) => e.preventDefault()); // фокус остаётся в тексте, клавиатура не закрывается
   bar.addEventListener('click', (e) => {
     const bt = e.target.closest('button[data-k]');
-    if (!bt || !editor || !editor.isEditable) return;
-    const c = editor.chain().focus();
+    const ed = targetEditor();
+    if (!bt || !ed) return;
+    const c = ed.chain().focus();
     switch (bt.dataset.k) {
       case 'italic': c.toggleItalic().run(); break;
       case 'bold': c.toggleBold().run(); break;
@@ -111,9 +118,9 @@ function wireMobileKeys() {
       case 'redo': c.redo().run(); break;
       case 'hide': if (document.activeElement) document.activeElement.blur(); break;
       case 'quotes': {
-        const { from, to } = editor.state.selection;
+        const { from, to } = ed.state.selection;
         c.command(({ tr }) => { tr.setMeta('kabinetNonTyped', true); return true; });
-        if (from === to) { c.insertContent('«»').run(); editor.commands.setTextSelection(from + 1); }
+        if (from === to) { c.insertContent('«»').run(); ed.commands.setTextSelection(from + 1); }
         else c.insertContentAt(to, '»').insertContentAt(from, '«').run();
         break;
       }
@@ -122,10 +129,11 @@ function wireMobileKeys() {
     paintKeys();
   });
   const paintKeys = () => {
-    if (!editor) return;
-    for (const id of ['italic', 'bold']) bar.querySelector(`[data-k="${id}"]`).classList.toggle('active', editor.isActive(id));
+    const ed = targetEditor();
+    if (!ed) return;
+    for (const id of ['italic', 'bold']) bar.querySelector(`[data-k="${id}"]`).classList.toggle('active', ed.isActive(id));
   };
-  const inEditor = () => !!document.activeElement && !!document.activeElement.closest && !!document.activeElement.closest('#editor');
+  const inEditor = () => !!targetEditor();
   const sync = () => { document.body.classList.toggle('m-typing', inEditor()); if (inEditor()) paintKeys(); };
   document.addEventListener('focusin', sync);
   document.addEventListener('focusout', () => setTimeout(sync, 0));
@@ -174,11 +182,15 @@ function wireMobile() {
     else if (dx < 0 && b.classList.contains('m-dr')) setDrawer('r', true);
   }, { passive: true });
 
-  // Выбрали главу или карточку в левой панели: панель убирается, чтобы сразу писать.
+  // Выбрали главу или карточку в левой панели: панель убирается, чтобы сразу писать (но не мешаем двойному тапу на переименование).
+  let mobCloseTimer = 0;
   $('#sidebar').addEventListener('click', (e) => {
     if (MOB.drawer !== 'l') return;
     if (!e.target.closest('.ch') || e.target.closest('input')) return;
-    setTimeout(() => { if (MOB.drawer === 'l') closeDrawers(); }, 160);
+    clearTimeout(mobCloseTimer);
+    mobCloseTimer = setTimeout(() => {
+      if (MOB.drawer === 'l' && !$('#sidebar').querySelector('input.rename, input.inline-rename')) closeDrawers();
+    }, 380);
   });
 
   document.addEventListener('keydown', (e) => {

@@ -79,8 +79,8 @@ const KINDS: [(&str, &str, &str, &str); 4] = [
 ];
 
 const CHAPTER_KEYS: [&str; 7] = ["id", "title", "goal", "marker", "synopsis", "notes", "comments"];
-const ITEM_KEYS: [&str; 3] = ["id", "title", "icon"];
-const TRASH_KEYS: [&str; 12] = ["tid", "kind", "id", "title", "index", "file", "deleted", "icon", "goal", "marker", "synopsis", "notes"];
+const ITEM_KEYS: [&str; 4] = ["id", "title", "icon", "group"];
+const TRASH_KEYS: [&str; 13] = ["tid", "kind", "id", "title", "index", "file", "deleted", "icon", "group", "goal", "marker", "synopsis", "notes"];
 const TRASH_OWN: [&str; 7] = ["tid", "kind", "id", "title", "index", "file", "deleted"];
 
 fn kind_info(kind: &str) -> R<(&'static str, &'static str, &'static str)> {
@@ -136,6 +136,26 @@ fn clean_icon(v: Option<&Value>) -> Option<String> {
         return is_image_name(file).then(|| format!("img:{}", file));
     }
     if s.encode_utf16().count() <= 16 { Some(s.to_string()) } else { None }
+}
+
+fn clean_group(v: Option<&Value>) -> Option<String> {
+    let s = clean_title(v);
+    let trimmed: String = s.chars().take(80).collect();
+    let t = trimmed.trim().to_string();
+    if t.is_empty() { None } else { Some(t) }
+}
+
+fn clean_note_groups(items: &[Value]) -> Vec<Value> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for x in items {
+        let Some(g) = clean_group(Some(x)) else { continue };
+        if seen.insert(g.clone()) {
+            out.push(Value::String(g));
+            if out.len() >= 60 { break; }
+        }
+    }
+    out
 }
 
 fn clean_custom_icons(arr: &[Value]) -> Vec<Value> {
@@ -387,7 +407,7 @@ pub fn load_meta(dir: &Path) -> R<Map<String, Value>> {
     }).collect();
     meta.insert("chapters".into(), Value::Array(chapters));
 
-    for (_, list, _, _) in KINDS.iter() {
+    for (kind, list, _, _) in KINDS.iter() {
         let src_list = meta.get(*list).and_then(|v| v.as_array()).cloned().unwrap_or_default();
         let items: Vec<Value> = src_list.iter().filter_map(|c| {
             let src = c.as_object()?;
@@ -398,6 +418,9 @@ pub fn load_meta(dir: &Path) -> R<Map<String, Value>> {
             let t = clean_title(src.get("title"));
             it.insert("title".into(), json!(if t.is_empty() { untitled.to_string() } else { t }));
             if let Some(i) = clean_icon(src.get("icon")) { it.insert("icon".into(), json!(i)); }
+            if *kind == "note" {
+                if let Some(g) = clean_group(src.get("group")) { it.insert("group".into(), json!(g)); }
+            }
             carry_unknown(src, &mut it, &ITEM_KEYS);
             Some(Value::Object(it))
         }).collect();
@@ -423,6 +446,9 @@ pub fn load_meta(dir: &Path) -> R<Map<String, Value>> {
         out.insert("file".into(), json!(Path::new(file).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()));
         out.insert("deleted".into(), json!(src.get("deleted").and_then(|d| d.as_str()).unwrap_or("")));
         if let Some(i) = clean_icon(src.get("icon")) { out.insert("icon".into(), json!(i)); }
+        if kind == "note" {
+            if let Some(g) = clean_group(src.get("group")) { out.insert("group".into(), json!(g)); }
+        }
         if let Some(g) = clean_goal(src.get("goal")) { out.insert("goal".into(), json!(g)); }
         if let Some(m) = src.get("marker").and_then(|m| m.as_str()) { if MARKERS.contains(&m) { out.insert("marker".into(), json!(m)); } }
         if let Some(s) = src.get("synopsis").and_then(|s| s.as_str()) { if !s.is_empty() { out.insert("synopsis".into(), json!(s.chars().take(SYNOPSIS_MAX).collect::<String>())); } }
@@ -446,6 +472,14 @@ pub fn load_meta(dir: &Path) -> R<Map<String, Value>> {
     if !skip_ok { meta.remove("analysisSkip"); }
     if let Some(Value::Array(w)) = meta.get("words").cloned() { meta.insert("words".into(), Value::Array(clean_words(&w))); } else { meta.remove("words"); }
     if let Some(Value::Array(ic)) = meta.get("customIcons").cloned() { meta.insert("customIcons".into(), Value::Array(clean_custom_icons(&ic))); } else { meta.remove("customIcons"); }
+    let mut raw_groups = meta.get("noteGroups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    if let Some(Value::Array(notes)) = meta.get("notes") {
+        for n in notes {
+            if let Some(g) = n.get("group").filter(|v| v.is_string()) { raw_groups.push(g.clone()); }
+        }
+    }
+    let clean_groups = clean_note_groups(&raw_groups);
+    if clean_groups.is_empty() { meta.remove("noteGroups"); } else { meta.insert("noteGroups".into(), Value::Array(clean_groups)); }
     match clean_deadline(meta.get("deadline")) { Some(d) => { meta.insert("deadline".into(), json!(d)); } None => { meta.remove("deadline"); } }
     match clean_goal(meta.get("defaultGoal")) { Some(g) => { meta.insert("defaultGoal".into(), json!(g)); } None => { meta.remove("defaultGoal"); } }
     let unit_ok = matches!(meta.get("goalUnit").and_then(|u| u.as_str()), Some("words") | Some("chars"));
@@ -484,9 +518,20 @@ pub fn save_meta(dir: &Path, meta: &Map<String, Value>) -> R<()> {
 }
 
 fn items_view(meta: &Map<String, Value>, list: &str) -> Value {
-    Value::Array(meta.get(list).and_then(|v| v.as_array()).map(|a| a.iter().map(|c| json!({
-        "id": c["id"], "title": c["title"], "icon": c.get("icon").cloned().unwrap_or(Value::Null),
-    })).collect()).unwrap_or_default())
+    Value::Array(meta.get(list).and_then(|v| v.as_array()).map(|a| a.iter().map(|c| {
+        if list == "notes" {
+            json!({
+                "id": c["id"],
+                "title": c["title"],
+                "icon": c.get("icon").cloned().unwrap_or(Value::Null),
+                "group": c.get("group").cloned().unwrap_or(Value::Null),
+            })
+        } else {
+            json!({
+                "id": c["id"], "title": c["title"], "icon": c.get("icon").cloned().unwrap_or(Value::Null),
+            })
+        }
+    }).collect()).unwrap_or_default())
 }
 
 pub fn view(dir: &Path, meta: &Map<String, Value>) -> Value {
@@ -514,6 +559,7 @@ pub fn view(dir: &Path, meta: &Map<String, Value>) -> Value {
         "places": items_view(meta, "places"),
         "items": items_view(meta, "items"),
         "notes": items_view(meta, "notes"),
+        "noteGroups": meta.get("noteGroups").cloned().unwrap_or_else(|| json!([])),
         "customIcons": meta.get("customIcons").cloned().unwrap_or_else(|| json!([])),
         "templates": meta["templates"].clone(),
         "trash": trash,
@@ -1078,6 +1124,10 @@ fn list_mut<'a>(meta: &'a mut Map<String, Value>, list: &str) -> &'a mut Vec<Val
 }
 
 pub fn add_item(dir: &Path, kind: &str, after: Option<&str>) -> R<Value> {
+    add_item_in_group(dir, kind, after, None)
+}
+
+pub fn add_item_in_group(dir: &Path, kind: &str, after: Option<&str>, group: Option<&str>) -> R<Value> {
     let (list, _, ext) = kind_info(kind)?;
     let mut meta = load_meta(dir)?;
     let taken: HashSet<String> = meta[list].as_array().map(|a| a.iter().filter_map(|c| c["id"].as_str().map(String::from)).collect()).unwrap_or_default();
@@ -1085,11 +1135,37 @@ pub fn add_item(dir: &Path, kind: &str, after: Option<&str>) -> R<Value> {
     let content = if ext == "json" { card_text(&empty_card_for(&meta, kind)?)? } else { String::new() };
     write_atomic(&item_file(dir, kind, &id)?, &content)?;
     let mut at = list_mut(&mut meta, list).len();
+    let mut inherit_group: Option<String> = None;
     if let Some(a) = after.filter(|a| !a.is_empty()) {
-        if let Some(i) = list_mut(&mut meta, list).iter().position(|c| c["id"] == a) { at = i + 1; }
+        if let Some(i) = list_mut(&mut meta, list).iter().position(|c| c["id"] == a) {
+            at = i + 1;
+            if kind == "note" {
+                inherit_group = list_mut(&mut meta, list)[i].get("group").and_then(|v| v.as_str()).map(String::from);
+            }
+        }
     }
     let title = match kind { "character" => "Новый персонаж", "place" => "Новое место", "item" => "Новый предмет", _ => "Новая заметка" };
-    list_mut(&mut meta, list).insert(at, json!({ "id": id, "title": title }));
+    let mut entry = Map::new();
+    entry.insert("id".into(), json!(id));
+    entry.insert("title".into(), json!(title));
+    let mut extra_group: Option<String> = None;
+    if kind == "note" {
+        let g = match group {
+            Some(raw) => clean_group(Some(&json!(raw))),
+            None => inherit_group,
+        };
+        if let Some(grp) = g {
+            entry.insert("group".into(), json!(grp));
+            extra_group = Some(grp);
+        }
+    }
+    list_mut(&mut meta, list).insert(at, Value::Object(entry));
+    if let Some(grp) = extra_group {
+        let mut groups = meta.get("noteGroups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        groups.push(json!(grp));
+        let clean = clean_note_groups(&groups);
+        if !clean.is_empty() { meta.insert("noteGroups".into(), Value::Array(clean)); }
+    }
     save_meta(dir, &meta)?;
     Ok(json!({ "project": view(dir, &meta), "id": id }))
 }
@@ -1132,6 +1208,81 @@ pub fn set_custom_icons(dir: &Path, list: &Value) -> R<Value> {
     let mut meta = load_meta(dir)?;
     let items = list.as_array().map(|a| clean_custom_icons(a)).unwrap_or_default();
     meta.insert("customIcons".into(), Value::Array(items));
+    save_meta(dir, &meta)?;
+    Ok(view(dir, &meta))
+}
+
+pub fn set_item_group(dir: &Path, kind: &str, id: &str, group: Option<&Value>) -> R<Value> {
+    if kind != "note" { return Err("Группы поддерживаются только для заметок.".into()); }
+    let mut meta = load_meta(dir)?;
+    let i = item_index(&meta, kind, id)?;
+    match clean_group(group) {
+        Some(g) => {
+            list_mut(&mut meta, "notes")[i]["group"] = json!(g);
+            let mut groups = meta.get("noteGroups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            groups.push(json!(g));
+            let clean = clean_note_groups(&groups);
+            if !clean.is_empty() { meta.insert("noteGroups".into(), Value::Array(clean)); }
+        }
+        None => {
+            if let Some(o) = list_mut(&mut meta, "notes")[i].as_object_mut() { o.remove("group"); }
+        }
+    }
+    save_meta(dir, &meta)?;
+    Ok(view(dir, &meta))
+}
+
+pub fn add_note_group(dir: &Path, name: &str) -> R<Value> {
+    let g = clean_group(Some(&json!(name))).ok_or_else(|| "Введите название группы.".to_string())?;
+    let mut meta = load_meta(dir)?;
+    let mut groups: Vec<Value> = meta.get("noteGroups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    if !groups.iter().any(|x| x.as_str() == Some(g.as_str())) {
+        if groups.len() >= 60 { return Err("Слишком много групп.".into()); }
+        groups.push(json!(g));
+    }
+    meta.insert("noteGroups".into(), Value::Array(groups));
+    save_meta(dir, &meta)?;
+    Ok(view(dir, &meta))
+}
+
+pub fn rename_note_group(dir: &Path, old_name: &str, new_name: &str) -> R<Value> {
+    let from = clean_group(Some(&json!(old_name))).ok_or_else(|| "Введите название группы.".to_string())?;
+    let to = clean_group(Some(&json!(new_name))).ok_or_else(|| "Введите название группы.".to_string())?;
+    let mut meta = load_meta(dir)?;
+    let old_groups = meta.get("noteGroups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let mut next_groups: Vec<String> = Vec::new();
+    for v in old_groups {
+        let Some(g) = v.as_str() else { continue };
+        let mapped = if g == from { to.clone() } else { g.to_string() };
+        if !next_groups.contains(&mapped) { next_groups.push(mapped); }
+    }
+    if !next_groups.contains(&to) { next_groups.push(to.clone()); }
+    if next_groups.is_empty() { meta.remove("noteGroups"); } else { meta.insert("noteGroups".into(), json!(next_groups)); }
+    for n in list_mut(&mut meta, "notes") {
+        if n.get("group").and_then(|v| v.as_str()) == Some(from.as_str()) {
+            n["group"] = json!(to);
+        }
+    }
+    for e in list_mut(&mut meta, "trash") {
+        if e.get("kind").and_then(|v| v.as_str()) == Some("note") && e.get("group").and_then(|v| v.as_str()) == Some(from.as_str()) {
+            e["group"] = json!(to);
+        }
+    }
+    save_meta(dir, &meta)?;
+    Ok(view(dir, &meta))
+}
+
+pub fn delete_note_group(dir: &Path, name: &str) -> R<Value> {
+    let mut meta = load_meta(dir)?;
+    let Some(g) = clean_group(Some(&json!(name))) else { return Ok(view(dir, &meta)); };
+    let groups: Vec<Value> = meta.get("noteGroups").and_then(|v| v.as_array()).cloned().unwrap_or_default()
+        .into_iter().filter(|x| x.as_str() != Some(g.as_str())).collect();
+    if groups.is_empty() { meta.remove("noteGroups"); } else { meta.insert("noteGroups".into(), Value::Array(groups)); }
+    for n in list_mut(&mut meta, "notes") {
+        if n.get("group").and_then(|v| v.as_str()) == Some(g.as_str()) {
+            if let Some(o) = n.as_object_mut() { o.remove("group"); }
+        }
+    }
     save_meta(dir, &meta)?;
     Ok(view(dir, &meta))
 }

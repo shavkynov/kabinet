@@ -4,13 +4,96 @@ let noteId = null;
 let noteDirty = false;
 let noteTimer = null;
 let noteToken = 0;
+let editorNote = null;
+let noteLoading = false;
+const noteMdCache = new WeakMap();
+
+const NOTE_TOOLBAR = {
+  bold: { active: () => editorNote.isActive('bold'), run: (c) => c.toggleBold() },
+  italic: { active: () => editorNote.isActive('italic'), run: (c) => c.toggleItalic() },
+  h1: { active: () => editorNote.isActive('heading', { level: 1 }), run: (c) => c.toggleHeading({ level: 1 }) },
+  h2: { active: () => editorNote.isActive('heading', { level: 2 }), run: (c) => c.toggleHeading({ level: 2 }) },
+  bullet: { active: () => editorNote.isActive('bulletList'), run: (c) => c.toggleBulletList() },
+  ordered: { active: () => editorNote.isActive('orderedList'), run: (c) => c.toggleOrderedList() },
+  quote: { active: () => editorNote.isActive('blockquote'), run: (c) => c.toggleBlockquote() },
+  rule: { active: () => false, run: (c) => c.setHorizontalRule() },
+};
+
+function noteMarkdown() {
+  if (!editorNote) return '';
+  const doc = editorNote.state && editorNote.state.doc;
+  if (doc) {
+    const cached = noteMdCache.get(doc);
+    if (cached !== undefined) return cached;
+  }
+  const md = editorNote.storage.markdown.getMarkdown();
+  if (doc) noteMdCache.set(doc, md);
+  return md;
+}
+
+function updateNoteToolbar() {
+  const bar = $('#noteFmtBar');
+  const box = $('#noteEditor');
+  if (box && editorNote) box.classList.toggle('is-empty', editorNote.isEmpty);
+  if (!bar || !editorNote) return;
+  bar.classList.toggle('disabled', !editorNote.isEditable);
+  bar.querySelectorAll('button[data-ncmd]').forEach((b) => {
+    const def = NOTE_TOOLBAR[b.dataset.ncmd];
+    b.classList.toggle('active', !!def && editorNote.isEditable && def.active());
+  });
+}
+
+function initNoteEditor() {
+  const box = $('#noteEditor');
+  if (!box) return;
+  box.dataset.placeholder = t('Выберите заметку слева или создайте новую');
+  editorNote = new Editor({
+    element: box,
+    extensions: [
+      StarterKit.configure({ paragraph: false, horizontalRule: false }),
+      AlignParagraph,
+      KabinetRule,
+      NameLinks,
+      SpellSkip,
+      TypeAnim.configure({ isEnabled: () => settings.typeAnim }),
+      HiddenMarks.configure({ getOptions: () => ({ on: settings.marks, spaces: settings.marksSpaces }) }),
+      Typography.configure({ getOptions: () => ({ enabled: settings.typo, quotes: true, dashes: true, nbsp: settings.typoNbsp, autoCap: settings.autoCap, lang: LANG }) }),
+      Markdown.configure({ html: false, tightLists: true, breaks: false, transformPastedText: true }),
+    ],
+    content: '',
+    editable: false,
+    editorProps: { handlePaste: handleOfficePaste, clipboardTextSerializer: clipboardText },
+    onUpdate: () => {
+      updateNoteToolbar();
+      if (noteLoading || !noteId) return;
+      noteDirty = true;
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(flushNote, SAVE_DELAY_MS);
+    },
+    onSelectionUpdate: updateNoteToolbar,
+    onTransaction: ({ transaction: tr }) => {
+      if (!tr || tr.docChanged || tr.selectionSet || tr.storedMarksSet) updateNoteToolbar();
+    },
+  });
+  editorNote.view.dom.addEventListener('keydown', (e) => playKeySound(e, true));
+  wireLinkHover({
+    dom: editorNote.view.dom,
+    pop: $('#linkPop'),
+    scroller: box,
+    getCard: (kind, id) => cardIdx.find((c) => c.kind === kind && c.id === id),
+    getImageUrl,
+    isEnabled: () => settings.links,
+    onOpen: (kind, id) => openCardById(kind, id),
+  });
+  updateNoteToolbar();
+}
 
 async function flushNote() {
   clearTimeout(noteTimer);
   noteTimer = null;
   if (!noteDirty || !noteId) return true;
   const id = noteId;
-  const text = $('#noteText').value;
+  const text = noteMarkdown();
   noteDirty = false;
   try {
     const res = await api.writeItem('note', id, text);
@@ -32,9 +115,18 @@ function resetNote() {
   noteId = null;
   noteDirty = false;
   clearTimeout(noteTimer);
-  const ta = $('#noteText');
-  ta.value = '';
-  ta.disabled = true;
+  const box = $('#noteEditor');
+  if (editorNote) {
+    noteLoading = true;
+    try {
+      editorNote.chain().command(({ tr }) => { tr.setMeta('addToHistory', false); return true; }).setContent('', false).run();
+      editorNote.setEditable(false, false);
+    } finally {
+      noteLoading = false;
+    }
+  }
+  if (box) box.classList.add('is-disabled');
+  updateNoteToolbar();
   updateNoteTitle();
 }
 
@@ -43,7 +135,9 @@ function updateNoteTitle() {
   if (!el) return;
   const it = noteId ? itemsOf('note').find((c) => c.id === noteId) : null;
   el.textContent = '';
+  el.removeAttribute('title');
   if (!it) return;
+  el.title = t('Двойной клик — переименовать заметку');
   el.append('· ');
   if (it.icon) {
     const ic = document.createElement('span');
@@ -68,12 +162,31 @@ async function openNote(id) {
     }
     noteId = id;
     lastSelected.note = id;
-    const ta = $('#noteText');
-    ta.value = text;
-    ta.disabled = false;
-    ta.scrollTop = 0;
+    const it = itemsOf('note').find((c) => c.id === id);
+    if (it && it.group && isNoteGroupCollapsed(it.group)) {
+      setNoteGroupCollapsed(it.group, false);
+      const grpEl = [...$('#noteList').querySelectorAll('.list-group')].find((g) => g.dataset.group === it.group);
+      if (grpEl) grpEl.classList.remove('collapsed');
+    }
+    const box = $('#noteEditor');
+    if (editorNote) {
+      noteLoading = true;
+      try {
+        editorNote.chain().command(({ tr }) => { tr.setMeta('addToHistory', false); return true; }).setContent(text, false).run();
+        editorNote.setEditable(true, false);
+        if (typeof refreshMarks === 'function') refreshMarks(editorNote);
+        if (typeof setNameLinks === 'function') setNameLinks(editorNote, settings.links ? cardIdx.filter((c) => kindEnabled(c.kind)) : []);
+      } finally {
+        noteLoading = false;
+      }
+    }
+    if (box) {
+      box.classList.remove('is-disabled');
+      box.scrollTop = 0;
+    }
     if (!notesShown()) applyNotesHidden(false);
     expandSection('notetext');
+    updateNoteToolbar();
     updateNoteTitle();
     noteListCtl.updateSelection();
   } catch (err) {
@@ -81,14 +194,106 @@ async function openNote(id) {
   }
 }
 
-async function addNote() {
+const NOTE_GROUP_COLLAPSE_KEY = 'kabinet.noteGroupCollapsed';
+function readNoteGroupCollapsed() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NOTE_GROUP_COLLAPSE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch { return {}; }
+}
+function isNoteGroupCollapsed(name) {
+  return !!readNoteGroupCollapsed()[name];
+}
+function setNoteGroupCollapsed(name, collapsed) {
+  const map = readNoteGroupCollapsed();
+  if (collapsed) map[name] = true;
+  else delete map[name];
+  try { localStorage.setItem(NOTE_GROUP_COLLAPSE_KEY, JSON.stringify(map)); } catch { /* ignore */ }
+}
+
+function allNoteGroups() {
+  const list = [...((project && project.noteGroups) || [])];
+  for (const n of itemsOf('note')) {
+    if (n.group && !list.includes(n.group)) list.push(n.group);
+  }
+  return list;
+}
+
+async function moveNoteToGroup(id, group) {
+  try {
+    project = await api.setItemGroup('note', id, group || null);
+    if (group) setNoteGroupCollapsed(group, false);
+    noteListCtl.render();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function createNoteGroupPrompt(assignNoteId = null) {
+  const name = await askText(t('Название группы'));
+  if (!name) return;
+  try {
+    project = await api.addNoteGroup(name);
+    if (assignNoteId) project = await api.setItemGroup('note', assignNoteId, name);
+    expandSection('note');
+    setNoteGroupCollapsed(name, false);
+    noteListCtl.render();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function renameNoteGroupTo(oldName, newName) {
+  const wasCollapsed = isNoteGroupCollapsed(oldName);
+  project = await api.renameNoteGroup(oldName, newName);
+  if (wasCollapsed) {
+    setNoteGroupCollapsed(oldName, false);
+    setNoteGroupCollapsed(newName, true);
+  }
+  noteListCtl.render();
+}
+
+async function deleteNoteGroupByName(name) {
+  try {
+    project = await api.deleteNoteGroup(name);
+    setNoteGroupCollapsed(name, false);
+    noteListCtl.render();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function noteGroupMenu(groupName, x, y) {
+  showMenu(x, y, [
+    { label: 'Новая заметка в группе', onClick: () => addNote(groupName) },
+    { label: 'Переименовать группу', onClick: () => noteListCtl.renameGroup(groupName) },
+    { label: 'Расформировать группу', onClick: () => deleteNoteGroupByName(groupName) },
+  ]);
+}
+
+function noteGroupSubmenu(item) {
+  const groups = allNoteGroups();
+  const entries = [
+    { label: 'Без группы', checked: !item.group, onClick: () => moveNoteToGroup(item.id, null) },
+  ];
+  if (groups.length) entries.push({ separator: true });
+  for (const g of groups) {
+    entries.push({ label: g, raw: true, checked: item.group === g, onClick: () => moveNoteToGroup(item.id, g) });
+  }
+  entries.push({ separator: true }, { label: 'Новая группа…', onClick: () => createNoteGroupPrompt(item.id) });
+  return entries;
+}
+
+async function addNote(group = undefined) {
   if (busy || !project) return;
   busy = true;
   try {
     await flushNote();
-    const after = indexIn('note', lastSelected.note) >= 0 ? lastSelected.note : null;
-    const res = await api.addItem('note', after);
+    const after = group !== undefined ? null : (indexIn('note', lastSelected.note) >= 0 ? lastSelected.note : null);
+    const res = await api.addItem('note', after, group);
     project = res.project;
+    expandSection('note');
+    if (group) setNoteGroupCollapsed(group, false);
     noteListCtl.render();
     await openNote(res.id);
     noteListCtl.renameById(res.id);
@@ -134,14 +339,49 @@ function selectNoteRelative(delta) {
 }
 
 function wireNotes() {
-  const ta = $('#noteText');
-  ta.addEventListener('input', () => {
+  const noteBar = $('#noteFmtBar');
+  if (noteBar) {
+    noteBar.addEventListener('mousedown', (e) => e.preventDefault());
+    noteBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-ncmd]');
+      if (!btn || !editorNote || !editorNote.isEditable) return;
+      const def = NOTE_TOOLBAR[btn.dataset.ncmd];
+      if (def) def.run(editorNote.chain().focus()).run();
+    });
+  }
+  const btnNoteFont = $('#btnNoteFont');
+  if (btnNoteFont) {
+    btnNoteFont.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openSettings();
+      const det = $('#noteFontDetails');
+      if (det) {
+        det.open = true;
+        det.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+  const titleEl = $('#noteTitle');
+  bindDoubleActivate(titleEl, () => {
     if (!noteId) return;
-    noteDirty = true;
-    clearTimeout(noteTimer);
-    noteTimer = setTimeout(flushNote, SAVE_DELAY_MS);
-  });
-  ta.addEventListener('keydown', (e) => playKeySound(e, true));
+    const it = itemsOf('note').find((c) => c.id === noteId);
+    if (!it) return;
+    startInlineEdit(titleEl, {
+      value: it.title,
+      maxLength: 200,
+      onCommit: async (val) => {
+        if (val && val !== it.title) {
+          try {
+            await renameDoc('note', it.id, val);
+            noteListCtl.render();
+          } catch (err) {
+            showError(err.message);
+          }
+        }
+        updateNoteTitle();
+      },
+    });
+  }, () => !!noteId);
 
   // ширина правой панели
   const root = document.documentElement;
@@ -281,6 +521,15 @@ function wireLists() {
     getItems: () => itemsOf('note'),
     getSelectedId: () => noteId,
     renderIcon: renderIconEl,
+    getGroups: allNoteGroups,
+    isGroupCollapsed: isNoteGroupCollapsed,
+    onToggleGroup: setNoteGroupCollapsed,
+    onAddInGroup: (groupName) => addNote(groupName),
+    addInGroupTitle: t('Новая заметка в группе'),
+    onRenameGroup: renameNoteGroupTo,
+    onGroupContext: noteGroupMenu,
+    onMoveToGroup: moveNoteToGroup,
+    ungroupedLabel: t('Без группы'),
     onOpen: (id) => openNote(id),
     onAdd: () => addNote(),
     onDelete: () => deleteNote(noteId),
@@ -289,8 +538,8 @@ function wireLists() {
     onContext: (item, x, y) => cardMenu(item, x, y, 'note'),
     onSelectRelative: (d) => selectNoteRelative(d),
     onTab: () => {
-      if (!noteId) return false;
-      $('#noteText').focus();
+      if (!noteId || !editorNote) return false;
+      editorNote.commands.focus('start');
       return true;
     },
     onError: (err) => showError(err.message),
@@ -343,8 +592,17 @@ function wireLists() {
   });
 
   $('#addChapter').addEventListener('click', () => addDoc('chapter'));
-  $('#addNote').addEventListener('click', addNote);
+  $('#addNoteGroup').addEventListener('click', () => createNoteGroupPrompt());
+  $('#addNote').addEventListener('click', () => addNote());
   wireNotes();
+  // правый клик по заголовку «Заметки»: создать группу
+  document.querySelector('[data-sec="note"] .sec-head').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, [
+      { label: 'Новая заметка', onClick: () => addNote() },
+      { label: 'Новая группа…', onClick: () => createNoteGroupPrompt() },
+    ]);
+  });
   // На компьютере кнопки нет: правая панель прячется и возвращается границей. Кнопка осталась только на Android.
   if (document.body.classList.contains('mob')) $('#btnNotes').addEventListener('click', () => applyNotesHidden(notesShown()));
   else $('#btnNotes').remove();

@@ -567,6 +567,10 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
         }
         "project:setAnalysisSkip" => store::set_analysis_skip(&current_dir(&state)?, a.get(0).unwrap_or(&Value::Null)),
         "project:setCustomIcons" => store::set_custom_icons(&current_dir(&state)?, a.get(0).unwrap_or(&Value::Null)),
+        "item:setGroup" => store::set_item_group(&current_dir(&state)?, &arg_str(a, 0)?, &arg_str(a, 1)?, a.get(2)),
+        "noteGroups:add" => store::add_note_group(&current_dir(&state)?, &arg_str(a, 0)?),
+        "noteGroups:rename" => store::rename_note_group(&current_dir(&state)?, &arg_str(a, 0)?, &arg_str(a, 1)?),
+        "noteGroups:delete" => store::delete_note_group(&current_dir(&state)?, &arg_str(a, 0)?),
         "image:pick" => {
             let dir = current_dir(&state)?;
             let Some(f) = rfd::AsyncFileDialog::new().set_title("Выберите картинку").add_filter("Картинки", &["png", "jpg", "jpeg", "webp", "gif"]).pick_file().await else { return Ok(Value::Null) };
@@ -707,7 +711,7 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             let dir = current_dir(&state)?;
             mentions::card_mentions(&dir, &arg_str(a, 0)?, &arg_str(a, 1)?)
         }
-        "item:add" => store::add_item(&current_dir(&state)?, &arg_str(a, 0)?, arg_opt_str(a, 1).as_deref()),
+        "item:add" => store::add_item_in_group(&current_dir(&state)?, &arg_str(a, 0)?, arg_opt_str(a, 1).as_deref(), arg_opt_str(a, 2).as_deref()),
         "item:rename" => store::rename_item(&current_dir(&state)?, &arg_str(a, 0)?, &arg_str(a, 1)?, &arg_str(a, 2)?),
         "item:move" => store::move_item(&current_dir(&state)?, &arg_str(a, 0)?, &arg_str(a, 1)?, a.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0)),
         "item:setIcon" => store::set_item_icon(&current_dir(&state)?, &arg_str(a, 0)?, &arg_str(a, 1)?, a.get(2)),
@@ -729,7 +733,7 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             match channel.as_str() {
                 "fonts:list" => tauri::async_runtime::spawn_blocking(move || Ok(json!(media::fonts_list(&data)))).await.map_err(|e| e.to_string())?,
                 "fonts:add" => {
-                    let picked = rfd::AsyncFileDialog::new().set_title("Добавить шрифты").add_filter("Шрифты", &["ttf", "otf", "woff", "woff2"]).pick_files().await;
+                    let picked = rfd::AsyncFileDialog::new().set_title("Добавить шрифты").add_filter("Шрифты", &["ttf", "otf", "ttc", "woff", "woff2"]).pick_files().await;
                     let Some(files) = picked else { return Ok(json!([])) };
                     let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
                     Ok(json!(media::fonts_add(&data, &paths)?))

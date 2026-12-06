@@ -264,6 +264,36 @@ pub fn merge_meta(local: &[u8], remote: &[u8]) -> Option<Vec<u8>> {
         }
         if trash.len() != before { out.insert("trash".into(), Value::Array(trash)); changed = true; }
     }
+    let mut remote_note_groups: Vec<String> = r.get("noteGroups").and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    if let Some(rn) = r.get("notes").and_then(|x| x.as_array()) {
+        for n in rn {
+            if let Some(g) = n.get("group").and_then(|v| v.as_str()) {
+                let s = g.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !s.is_empty() { remote_note_groups.push(s); }
+            }
+        }
+    }
+    if !remote_note_groups.is_empty() {
+        let base_groups = ours("noteGroups");
+        let mut merged_groups: Vec<Value> = Vec::new();
+        let mut seen_groups: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let base_strs = base_groups.iter().filter_map(|v| v.as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")));
+        for g in base_strs.chain(remote_note_groups.into_iter()) {
+            let trimmed: String = g.chars().take(80).collect();
+            let s = trimmed.trim().to_string();
+            if s.is_empty() { continue; }
+            if seen_groups.insert(s.clone()) {
+                merged_groups.push(json!(s));
+                if merged_groups.len() >= 60 { break; }
+            }
+        }
+        if merged_groups.len() > base_groups.len() || (l.get("noteGroups").is_none() && !merged_groups.is_empty()) {
+            out.insert("noteGroups".into(), Value::Array(merged_groups));
+            changed = true;
+        }
+    }
     if let Some(remote_icons) = r.get("customIcons").and_then(|x| x.as_array()) {
         let base_icons = ours("customIcons");
         let mut merged_icons: Vec<Value> = Vec::new();

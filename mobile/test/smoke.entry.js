@@ -33,6 +33,21 @@ const host = {
 
   const card = await api.addItem('character', null);
   assert.ok(card);
+  host.pickFiles = async () => [{ name: 'My Serif.ttf', data: new Uint8Array([0, 1, 2, 3]) }];
+  assert.deepEqual(await api.addFonts(), ['My Serif.ttf']);
+  const listedFonts = await api.listFonts();
+  assert.equal(listedFonts.length, 1);
+  assert.equal(listedFonts[0].family, 'My Serif');
+  assert.ok(listedFonts[0].data instanceof Uint8Array);
+  await api.removeFont('My Serif.ttf');
+  assert.deepEqual(await api.listFonts(), []);
+  await api.addNoteGroup('Идеи');
+  const n1 = await api.addItem('note', null, 'Идеи');
+  assert.equal(n1.project.notes[0].group, 'Идеи');
+  await api.renameNoteGroup('Идеи', 'Сюжет');
+  const nAfter = await api.setItemGroup('note', n1.id, null);
+  assert.equal(nAfter.notes[0].group, null);
+  await api.deleteNoteGroup('Сюжет');
   const hits = await api.searchProject('Анна');
   assert.ok(JSON.stringify(hits).includes('Анна'));
   const dry = await api.replaceProject('Анна', 'Мария', true);

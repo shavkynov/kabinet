@@ -75,10 +75,15 @@ function cardMenu(item, x, y, kind) {
     iconGridEntry(kind, item),
     { separator: true },
     ...reorderMenuEntries(kind, item),
+  ];
+  if (kind === 'note' && typeof noteGroupSubmenu === 'function') {
+    entries.push({ label: 'Группа', submenu: noteGroupSubmenu(item) });
+  }
+  entries.push(
     { separator: true },
     { label: 'Переименовать', onClick: () => ctl.renameById(item.id) },
     { label: 'Переместить в Корзину', onClick: () => (kind === 'note' ? deleteNote(item.id) : deleteDoc(kind, item.id)) },
-  ];
+  );
   showMenu(x, y, entries);
 }
 

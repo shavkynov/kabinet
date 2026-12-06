@@ -38,12 +38,16 @@ function bindNumeric(key) {
 }
 
 function bindSetting(selector, key, read) {
-  $(selector).addEventListener('input', (e) => {
-    settings[key] = read(e.target);
+  const onUpdate = (e) => {
+    const next = read(e.target);
+    if (settings[key] === next) return;
+    settings[key] = next;
     applySettings();
     saveSettings();
     if (key === 'typewriter' && settings.typewriter) recenterNow();
-  });
+  };
+  $(selector).addEventListener('input', onUpdate);
+  $(selector).addEventListener('change', onUpdate);
 }
 
 // Печатная машинка включена настройкой или сама (телефон в альбомной ориентации).

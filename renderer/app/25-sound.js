@@ -164,6 +164,7 @@ function wireChrome() {
   bindSetting('#setTheme', 'theme', (el) => el.value);
   bindSetting('#setPaper', 'paper', (el) => el.value);
   bindSetting('#setFont', 'font', (el) => el.value);
+  bindSetting('#setNoteFont', 'noteFont', (el) => el.value);
   bindSetting('#setFontName', 'fontName', (el) => cleanFontName(el.value));
   bindSetting('#setPara', 'para', (el) => el.value);
   bindSetting('#setParaFocus', 'paraFocus', (el) => el.checked);

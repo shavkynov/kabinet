@@ -12,7 +12,7 @@ function cancelBoardDrag() {
 }
 
 function startBoardDrag(e, el, card, cards, grid) {
-  if (e.button !== 0 || e.pointerType === 'touch') return;
+  if (e.detail >= 2 || e.button !== 0 || e.pointerType === 'touch' || e.target.closest('input, textarea')) return;
   cancelBoardDrag();
   const d = { id: card.id, el, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, active: false, to: -1 };
   const onMove = (ev) => {
@@ -124,7 +124,9 @@ async function renderBoard() {
   const grid = $('#boardGrid');
   grid.textContent = '';
   const n = (v) => v.toLocaleString(LOCALE);
-  $('#boardTitle').textContent = project.name;
+  const boardTitle = $('#boardTitle');
+  boardTitle.textContent = project.name;
+  boardTitle.title = t('Двойной клик — переименовать проект');
   const total = cards.reduce((a, c) => a + c.words, 0);
   $('#boardInfo').textContent = t('{0} гл. · {1} {2}', cards.length, n(total), wordsForm(total));
 
@@ -142,19 +144,79 @@ async function renderBoard() {
     title.className = 'st-title';
     title.setAttribute('translate', 'no');
     title.textContent = c.title;
+    title.title = t('Двойной клик — переименовать главу');
     const syn = document.createElement('div');
     syn.className = 'st-syn' + (c.synopsis ? '' : ' empty');
     syn.setAttribute('translate', 'no');
     syn.textContent = c.synopsis || t('Синопсиса пока нет');
+    syn.title = t('Двойной клик — изменить синопсис');
     const words = document.createElement('div');
     words.className = 'st-words';
     words.textContent = `${n(c.words)} ${wordsForm(c.words)}`;
     el.append(num, title, syn, words);
 
-    el.addEventListener('click', () => {
-      if (Date.now() < boardSuppressClickUntil) return;
-      closeBoard();
-      openDoc('chapter', c.id);
+    let clickTimer = 0;
+    const cancelClick = () => { if (clickTimer) { clearTimeout(clickTimer); clickTimer = 0; } };
+    bindDoubleActivate(title, () => {
+      cancelClick();
+      startInlineEdit(title, {
+        value: c.title,
+        maxLength: 200,
+        className: 'inline-rename-title',
+        onCommit: async (val) => {
+          if (val && val !== c.title) {
+            try {
+              await renameDoc('chapter', c.id, val);
+              if (chapterListCtl) chapterListCtl.render();
+            } catch (err) {
+              showError(err.message);
+            }
+          }
+          renderBoard();
+        },
+      });
+    });
+    bindDoubleActivate(syn, async () => {
+      cancelClick();
+      try {
+        const meta = await api.readChapterMeta(c.id);
+        const cur = meta.synopsis || '';
+        startInlineEdit(syn, {
+          value: cur,
+          maxLength: 200000,
+          multiline: true,
+          placeholder: t('О чём глава в двух-трёх предложениях'),
+          className: 'inline-rename-syn',
+          onCommit: async (val) => {
+            if (val !== cur) {
+              try {
+                const latest = await api.readChapterMeta(c.id);
+                await api.writeChapterMeta(c.id, { ...latest, synopsis: val });
+                if (typeof cmId !== 'undefined' && cmId === c.id) {
+                  $('#synopsisText').value = val;
+                }
+              } catch (err) {
+                showError(err.message);
+              }
+            }
+            renderBoard();
+          },
+        });
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    el.addEventListener('click', (e) => {
+      if (Date.now() < boardSuppressClickUntil || e.target.closest('input, textarea') || el.querySelector('input, textarea')) return;
+      if (e.detail >= 2) { cancelClick(); return; }
+      cancelClick();
+      clickTimer = setTimeout(() => {
+        clickTimer = 0;
+        if (el.querySelector('input, textarea')) return;
+        closeBoard();
+        openDoc('chapter', c.id);
+      }, 210);
     });
     el.addEventListener('pointerdown', (e) => startBoardDrag(e, el, c, cards, grid));
     grid.append(el);
@@ -171,7 +233,40 @@ async function renderBoard() {
 }
 
 function wireBoard() {
-  $('#projectName').addEventListener('click', openBoard);
+  const projBtn = $('#projectName');
+  let projTimer = 0;
+  projBtn.addEventListener('click', (e) => {
+    if (projBtn.dataset.editing === '1' || e.detail >= 2) {
+      if (projTimer) { clearTimeout(projTimer); projTimer = 0; }
+      return;
+    }
+    clearTimeout(projTimer);
+    projTimer = setTimeout(() => { projTimer = 0; openBoard(); }, 210);
+  });
+  bindDoubleActivate(projBtn, () => {
+    clearTimeout(projTimer);
+    projTimer = 0;
+    if (!project) return;
+    startInlineEdit(projBtn, {
+      value: project.name,
+      maxLength: 80,
+      className: 'inline-rename-proj',
+      onCommit: async (val) => {
+        if (val && val !== project.name) await renameProjectTo(val);
+      },
+    });
+  }, () => !!project);
+  bindDoubleActivate($('#boardTitle'), () => {
+    if (!project) return;
+    startInlineEdit($('#boardTitle'), {
+      value: project.name,
+      maxLength: 80,
+      onCommit: async (val) => {
+        if (val && val !== project.name) await renameProjectTo(val);
+        if (project) $('#boardTitle').textContent = project.name;
+      },
+    });
+  }, () => !!project);
   $('#boardClose').addEventListener('click', closeBoard);
   $('#board').addEventListener('mousedown', (e) => {
     if (e.target.id === 'board' || e.target.classList.contains('board-inner')) closeBoard();

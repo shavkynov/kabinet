@@ -66,7 +66,7 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
     fieldsEl.querySelectorAll('textarea').forEach(autosize);
   }
 
-  function block({ label, hint, value, onInput, onRemove }) {
+  function block({ label, hint, value, onInput, onRemove, onRename }) {
     const sec = document.createElement('section');
     sec.className = 'cf';
 
@@ -75,6 +75,7 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
     const lab = document.createElement('label');
     lab.textContent = label;
     if (onRemove) lab.setAttribute('translate', 'no'); // название поля из шаблона: данные автора
+    if (onRename) lab.title = t('Двойной клик — переименовать поле');
     head.append(lab);
     if (onRemove) {
       const x = document.createElement('button');
@@ -104,7 +105,57 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
     });
     ta.addEventListener('keydown', (e) => { if (onKey) onKey(e); });
     ta.addEventListener('change', () => { if (onCommit) onCommit(); }); // поле закончили править (потеря фокуса)
-    lab.addEventListener('click', () => ta.focus());
+
+    if (onRename) {
+      let labClickTimer = 0;
+      const startFieldRename = () => {
+        if (lab.dataset.editing === '1') return;
+        lab.dataset.editing = '1';
+        lab.hidden = true;
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'inline-rename inline-rename-field';
+        inp.maxLength = 100;
+        inp.value = lab.textContent;
+        inp.autocomplete = 'off';
+        head.insertBefore(inp, lab.nextSibling);
+        inp.focus();
+        inp.select();
+        let done = false;
+        const finish = (commit) => {
+          if (done) return;
+          done = true;
+          delete lab.dataset.editing;
+          const next = inp.value.trim().slice(0, 100);
+          inp.remove();
+          lab.hidden = false;
+          if (commit && next && next !== lab.textContent) {
+            lab.textContent = next;
+            onRename(next);
+          }
+        };
+        inp.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+          else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        inp.addEventListener('blur', () => finish(true));
+      };
+      lab.addEventListener('click', (e) => {
+        if (e.detail >= 2) { clearTimeout(labClickTimer); labClickTimer = 0; return; }
+        clearTimeout(labClickTimer);
+        labClickTimer = setTimeout(() => { labClickTimer = 0; ta.focus(); }, 180);
+      });
+      lab.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        clearTimeout(labClickTimer);
+        labClickTimer = 0;
+        startFieldRename();
+      });
+    } else {
+      lab.addEventListener('click', () => ta.focus());
+    }
     sec.append(ta);
     return sec;
   }
@@ -138,6 +189,11 @@ export function createCardView({ root, onChange, onTitle, onAddField, onKey, onP
         label: f.name,
         value: f.value,
         onInput: (v) => { f.value = v; },
+        onRename: (name) => {
+          f.name = name;
+          onChange();
+          if (onCommit) onCommit();
+        },
         onRemove: async () => {
           const ask = typeof window !== 'undefined' && window.askConfirm
             ? () => window.askConfirm(t('Убрать поле «{0}» вместе с его текстом?', f.name), t('Убрать'))

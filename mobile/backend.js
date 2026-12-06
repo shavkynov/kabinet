@@ -41,7 +41,7 @@ const PROJECTS = `${ROOT}/Проекты`;
 const APP = `${ROOT}/_app`;
 const COPIES = `${ROOT}/Копии`;
 
-const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
+const FONT_EXT = /\.(ttf|otf|ttc|woff2?)$/i;
 const MAX_FONT_BYTES = 40 * 1024 * 1024;
 const SOUND_SLOTS = [
   'ambient/rain', 'ambient/fire', 'ambient/wind', 'ambient/sea', 'ambient/hum',
@@ -715,10 +715,14 @@ function createBackend(host, { session } = {}) {
   handle('chapter:delete', (id) => project.deleteChapter(requireDir(), id));
   handle('project:setDefaultGoal', (goal) => project.setDefaultGoal(requireDir(), goal));
 
-  handle('item:add', (kind, afterId) => project.addItem(requireDir(), kind, afterId || null));
+  handle('item:add', (kind, afterId, group) => project.addItem(requireDir(), kind, afterId || null, group));
   handle('item:rename', (kind, id, title) => project.renameItem(requireDir(), kind, id, title));
   handle('item:move', (kind, id, index) => project.moveItem(requireDir(), kind, id, index));
   handle('item:setIcon', (kind, id, icon) => project.setItemIcon(requireDir(), kind, id, icon));
+  handle('item:setGroup', (kind, id, group) => project.setItemGroup(requireDir(), kind, id, group));
+  handle('noteGroups:add', (name) => project.addNoteGroup(requireDir(), name));
+  handle('noteGroups:rename', (oldName, newName) => project.renameNoteGroup(requireDir(), oldName, newName));
+  handle('noteGroups:delete', (name) => project.deleteNoteGroup(requireDir(), name));
   handle('project:setCustomIcons', (list) => project.setCustomIcons(requireDir(), list));
   handle('item:read', (kind, id) => project.readItem(requireDir(), kind, id));
   handle('item:write', (kind, id, text) => project.writeItem(requireDir(), kind, id, text));
@@ -799,6 +803,7 @@ function createBackend(host, { session } = {}) {
       fs.writeFileSync(path.join(fontsDir(), name), Buffer.from(f.data));
       added.push(name);
     }
+    if (!added.length) throw new Error('Выберите файл шрифта (.ttf, .otf, .woff, .woff2).');
     return added;
   });
   handle('fonts:remove', (file) => {
@@ -1129,10 +1134,14 @@ function createBackend(host, { session } = {}) {
     readChapter: (id) => call('chapter:read', id),
     writeChapter: (id, text) => call('chapter:write', id, text),
     setChapterMarker: (id, marker) => call('chapter:setMarker', id, marker),
-    addItem: (kind, afterId) => call('item:add', kind, afterId),
+    addItem: (kind, afterId, group) => call('item:add', kind, afterId, group),
     renameItem: (kind, id, title) => call('item:rename', kind, id, title),
     moveItem: (kind, id, index) => call('item:move', kind, id, index),
     setItemIcon: (kind, id, icon) => call('item:setIcon', kind, id, icon),
+    setItemGroup: (kind, id, group) => call('item:setGroup', kind, id, group),
+    addNoteGroup: (name) => call('noteGroups:add', name),
+    renameNoteGroup: (oldName, newName) => call('noteGroups:rename', oldName, newName),
+    deleteNoteGroup: (name) => call('noteGroups:delete', name),
     setCustomIcons: (list) => call('project:setCustomIcons', list),
     deleteItem: (kind, id) => call('item:delete', kind, id),
     restoreTrash: (tid) => call('trash:restore', tid),

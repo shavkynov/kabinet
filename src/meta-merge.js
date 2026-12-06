@@ -56,6 +56,24 @@ function mergeMeta(localBytes, remoteBytes) {
     if (extra.length) { out.trash = [...ours('trash'), ...extra]; changed = true; }
   }
 
+  const remoteNotes = Array.isArray(remote.notes) ? remote.notes.map((n) => n && typeof n.group === 'string' ? n.group.trim() : '').filter(Boolean) : [];
+  if (Array.isArray(remote.noteGroups) || remoteNotes.length) {
+    const baseGroups = ours('noteGroups');
+    const mergedGroups = [];
+    const seenGroups = new Set();
+    for (const g of [...baseGroups, ...ours('noteGroups'), ...(Array.isArray(remote.noteGroups) ? remote.noteGroups : []), ...remoteNotes]) {
+      const s = typeof g === 'string' ? g.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+      if (!s || seenGroups.has(s)) continue;
+      seenGroups.add(s);
+      mergedGroups.push(s);
+      if (mergedGroups.length >= 60) break;
+    }
+    if (mergedGroups.length > baseGroups.length || (!Array.isArray(local.noteGroups) && mergedGroups.length > 0)) {
+      out.noteGroups = mergedGroups;
+      changed = true;
+    }
+  }
+
   if (Array.isArray(remote.customIcons)) {
     const baseIcons = ours('customIcons');
     const mergedIcons = [];
