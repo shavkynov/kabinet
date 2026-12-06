@@ -47,7 +47,7 @@
   <!-- Рабочий экран -->
   <section id="workspace" class="screen" hidden>
     <aside id="sidebar">
-      <div class="side-head"><button id="projectName" class="proj-btn" type="button" title="Все главы стикерами"></button></div>
+      <div class="side-head"><button id="projectName" class="proj-btn" type="button" title="Все главы стикерами (двойной клик — переименовать проект)"></button></div>
       <div id="binder">
         <section class="sec" data-sec="chapter">
           <div class="sec-head" role="button" tabindex="0" aria-expanded="true" title="Свернуть / развернуть">
@@ -295,18 +295,24 @@
       <section class="sec rsec grow" data-sec="notetext">
         <div class="sec-head" role="button" tabindex="0" aria-expanded="true" title="Свернуть / развернуть">
           <span class="chev" aria-hidden="true"></span><span class="sec-name">Заметка</span><span id="noteTitle" class="sec-sub" translate="no"></span>
-          <button id="btnNoteFont" type="button" class="side-plus note-aa" title="Шрифт и размер заметок" aria-label="Шрифт и размер заметок">Aa</button>
+          <button id="btnNoteFont" type="button" class="side-plus note-aa" title="Форматирование и шрифт заметки" aria-label="Форматирование и шрифт заметки">Aa</button>
+          <button id="btnCloseNote" type="button" class="side-plus note-close" title="Закрыть заметку" aria-label="Закрыть заметку">×</button>
         </div>
         <div class="sec-body">
-          <div id="noteFmtBar" role="toolbar" aria-label="Форматирование заметки">
-            <button type="button" data-ncmd="bold" title="Жирный (⌘B)"><b>Ж</b></button>
-            <button type="button" data-ncmd="italic" title="Курсив (⌘I)"><i>К</i></button>
-            <button type="button" data-ncmd="h1" title="Заголовок 1">H1</button>
-            <button type="button" data-ncmd="h2" title="Заголовок 2">H2</button>
-            <button type="button" data-ncmd="bullet" title="Маркированный список">•</button>
-            <button type="button" data-ncmd="ordered" title="Нумерованный список">1.</button>
-            <button type="button" data-ncmd="quote" title="Цитата">«»</button>
-            <button type="button" data-ncmd="rule" title="Разделитель">—</button>
+          <div id="noteStyleBox" class="note-style-box" hidden>
+            <div id="noteFmtBar" role="toolbar" aria-label="Форматирование заметки">
+              <button type="button" data-ncmd="bold" title="Жирный (⌘B)"><b>Ж</b></button>
+              <button type="button" data-ncmd="italic" title="Курсив (⌘I)"><i>К</i></button>
+              <button type="button" data-ncmd="h1" title="Заголовок 1">H1</button>
+              <button type="button" data-ncmd="h2" title="Заголовок 2">H2</button>
+              <button type="button" data-ncmd="bullet" title="Маркированный список">•</button>
+              <button type="button" data-ncmd="ordered" title="Нумерованный список">1.</button>
+              <button type="button" data-ncmd="quote" title="Цитата">«»</button>
+              <button type="button" data-ncmd="rule" title="Разделитель">—</button>
+            </div>
+            <label class="note-style-row"><span>Гарнитура</span><select id="quickNoteFont" aria-label="Гарнитура заметок"></select></label>
+            <label class="note-style-row"><span>Размер</span><input id="quickNoteSize" type="range" min="12" max="26" step="1" aria-label="Размер шрифта заметок"><span id="quickNoteSizeVal" class="note-style-val" translate="no"></span></label>
+            <label class="note-style-row"><span>Интервал</span><input id="quickNoteLine" type="range" min="1.2" max="2.2" step="0.05" aria-label="Межстрочный интервал заметок"><span id="quickNoteLineVal" class="note-style-val" translate="no"></span></label>
           </div>
           <div id="noteEditor" class="note-editor is-disabled is-empty" aria-label="Текст заметки"></div>
         </div>

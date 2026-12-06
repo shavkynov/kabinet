@@ -49,6 +49,7 @@ function fillFontOptions(sel, { forNotes = false } = {}) {
 function fillFontSelect() {
   fillFontOptions($('#setFont'));
   fillFontOptions($('#setNoteFont'), { forNotes: true });
+  fillFontOptions($('#quickNoteFont'), { forNotes: true });
   if (isAndroidUi() && $('#setFontName')) $('#setFontName').placeholder = t('например, serif или monospace');
 }
 

@@ -9,7 +9,7 @@ export function createList(opts) {
   const { el, numbered = false, showNumbers = () => true, reorderable = true } = opts;
   let drag = null;
   let suppressClickUntil = 0;
-  let activeRenameCleanup = null;
+  let activeRename = null; // { kind: 'item' | 'group', key, input, abort }
   let lastTouchTap = null;
 
   function items() {
@@ -26,18 +26,19 @@ export function createList(opts) {
   }
 
   function snapshotActiveRename() {
-    const inp = el.querySelector('input.rename');
-    if (!inp) return null;
-    const snap = {
-      kind: inp.dataset.renameGroup ? 'group' : 'item',
-      key: inp.dataset.renameGroup || (inp.closest('.ch') && inp.closest('.ch').dataset.id) || '',
-      value: inp.value,
-      start: inp.selectionStart ?? inp.value.length,
-      end: inp.selectionEnd ?? inp.value.length,
-    };
-    if (activeRenameCleanup) activeRenameCleanup();
-    activeRenameCleanup = null;
-    return snap.key ? snap : null;
+    if (!activeRename) return null;
+    const { kind, key, input, abort } = activeRename;
+    const focused = typeof document !== 'undefined' && document.activeElement === input;
+    activeRename = null;
+    abort();
+    if (!focused || !input.isConnected) return null;
+    return key ? {
+      kind,
+      key,
+      value: input.value,
+      start: input.selectionStart ?? input.value.length,
+      end: input.selectionEnd ?? input.value.length,
+    } : null;
   }
 
   function restoreActiveRename(snap) {
@@ -66,6 +67,11 @@ export function createList(opts) {
     chev.className = 'chev';
     chev.setAttribute('aria-hidden', 'true');
 
+    const gic = document.createElement('span');
+    gic.className = 'group-ic';
+    gic.setAttribute('aria-hidden', 'true');
+    gic.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5h4l1.4 1.4H14v6.6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>';
+
     const title = document.createElement('span');
     title.className = 'group-title';
     title.setAttribute('translate', 'no');
@@ -77,7 +83,7 @@ export function createList(opts) {
     count.setAttribute('translate', 'no');
     count.textContent = String(groupItems.length);
 
-    head.append(chev, title, count);
+    head.append(chev, gic, title, count);
 
     if (opts.onAddInGroup) {
       const plus = document.createElement('button');
@@ -92,29 +98,35 @@ export function createList(opts) {
       head.append(plus);
     }
 
-    let clickTimer = null;
     head.addEventListener('click', (e) => {
-      if (e.target.closest('input, button') || head.querySelector('input')) return;
-      if (opts.onRenameGroup && e.detail >= 2) {
-        if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
-        return;
-      }
-      const toggle = () => {
-        const nextCollapsed = !wrap.classList.contains('collapsed');
-        wrap.classList.toggle('collapsed', nextCollapsed);
-        if (opts.onToggleGroup) opts.onToggleGroup(groupName, nextCollapsed);
-      };
-      if (opts.onRenameGroup) {
-        if (clickTimer) clearTimeout(clickTimer);
-        clickTimer = setTimeout(() => { clickTimer = null; toggle(); }, 210);
-      } else {
-        toggle();
-      }
+      if (e.target.closest('input, button') || head.querySelector('input') || e.detail >= 2) return;
+      const nextCollapsed = !wrap.classList.contains('collapsed');
+      wrap.classList.toggle('collapsed', nextCollapsed);
+      if (opts.onToggleGroup) opts.onToggleGroup(groupName, nextCollapsed);
     });
+    const openGroupRename = () => {
+      if (!opts.onRenameGroup) return;
+      if (wrap.classList.contains('collapsed')) {
+        wrap.classList.remove('collapsed');
+        if (opts.onToggleGroup) opts.onToggleGroup(groupName, false);
+      }
+      startGroupRename(head, groupName);
+    };
     head.addEventListener('dblclick', (e) => {
       if (e.target.closest('button, input')) return;
-      if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
-      if (opts.onRenameGroup) startGroupRename(head, groupName);
+      e.preventDefault();
+      openGroupRename();
+    });
+    head.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'touch' || e.isPrimary === false || e.target.closest('button, input') || head.querySelector('input')) return;
+      const now = Date.now();
+      const key = `group:${groupName}`;
+      if (lastTouchTap && lastTouchTap.key === key && now - lastTouchTap.t <= 360 && Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y) < 26) {
+        lastTouchTap = null;
+        openGroupRename();
+      } else {
+        lastTouchTap = { key, t: now, x: e.clientX, y: e.clientY };
+      }
     });
     if (opts.onGroupContext) {
       head.addEventListener('contextmenu', (e) => {
@@ -125,7 +137,14 @@ export function createList(opts) {
 
     const body = document.createElement('div');
     body.className = 'list-group-body';
-    groupItems.forEach(({ item, i }) => body.append(makeRow(item, i)));
+    if (groupItems.length) {
+      groupItems.forEach(({ item, i }) => body.append(makeRow(item, i)));
+    } else if (opts.emptyGroupText) {
+      const empty = document.createElement('div');
+      empty.className = 'group-empty';
+      empty.textContent = opts.emptyGroupText;
+      body.append(empty);
+    }
 
     wrap.append(head, body);
     return wrap;
@@ -191,6 +210,7 @@ export function createList(opts) {
         if (Math.hypot(ev.clientX - d.startX, ev.clientY - d.startY) < 5) return;
         d.active = true;
         row.classList.add('dragging');
+        if (item.group && opts.onMoveToGroup) el.classList.add('list-dragging-grouped');
         document.body.classList.add('reordering');
         try { window.getSelection()?.removeAllRanges(); } catch { /* ignore */ }
       }
@@ -273,6 +293,7 @@ export function createList(opts) {
       window.removeEventListener('keydown', onKey);
       clearDropMarks();
       row.classList.remove('dragging');
+      el.classList.remove('list-dragging-grouped');
       document.body.classList.remove('reordering');
       if (d.active) suppressClickUntil = Date.now() + 250;
       if (commit && d.active) {
@@ -376,19 +397,13 @@ export function createList(opts) {
     input.value = restored ? restored.value : item.title;
     input.maxLength = 200;
     titleEl.replaceWith(input);
-    input.focus();
-    if (restored) {
-      try { input.setSelectionRange(restored.start, restored.end); } catch { input.select(); }
-    } else {
-      input.select();
-    }
 
     let done = false;
-    activeRenameCleanup = () => { done = true; };
+    activeRename = { kind: 'item', key: item.id, input, abort: () => { done = true; } };
     const finish = async (commit, refocus) => {
       if (done) return;
       done = true;
-      activeRenameCleanup = null;
+      if (activeRename && activeRename.input === input) activeRename = null;
       const value = input.value.trim();
       if (commit && value && value !== item.title) {
         try {
@@ -398,7 +413,9 @@ export function createList(opts) {
         }
       }
       render();
-      if (refocus) el.focus();
+      if (refocus) {
+        if (!(commit && opts.onAfterRename && opts.onAfterRename(item.id))) el.focus();
+      }
     };
 
     input.addEventListener('click', (e) => e.stopPropagation());
@@ -415,6 +432,13 @@ export function createList(opts) {
       }
     });
     input.addEventListener('blur', () => finish(true, false));
+
+    input.focus();
+    if (restored) {
+      try { input.setSelectionRange(restored.start, restored.end); } catch { input.select(); }
+    } else {
+      input.select();
+    }
   }
 
   function startGroupRename(head, groupName, restored) {
@@ -427,19 +451,13 @@ export function createList(opts) {
     input.value = restored ? restored.value : groupName;
     input.maxLength = 80;
     titleEl.replaceWith(input);
-    input.focus();
-    if (restored) {
-      try { input.setSelectionRange(restored.start, restored.end); } catch { input.select(); }
-    } else {
-      input.select();
-    }
 
     let done = false;
-    activeRenameCleanup = () => { done = true; };
+    activeRename = { kind: 'group', key: groupName, input, abort: () => { done = true; } };
     const finish = async (commit) => {
       if (done) return;
       done = true;
-      activeRenameCleanup = null;
+      if (activeRename && activeRename.input === input) activeRename = null;
       const value = input.value.trim();
       if (commit && value && value !== groupName) {
         try {
@@ -465,6 +483,13 @@ export function createList(opts) {
       }
     });
     input.addEventListener('blur', () => finish(true));
+
+    input.focus();
+    if (restored) {
+      try { input.setSelectionRange(restored.start, restored.end); } catch { input.select(); }
+    } else {
+      input.select();
+    }
   }
 
   function renameById(id) {

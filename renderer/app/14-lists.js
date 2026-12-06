@@ -214,11 +214,27 @@ async function reorderDoc(kind, id, to) {
   if (kind === 'chapter') fillP2Select();
 }
 
-async function moveDocBy(kind, id, delta) {
+function groupMoveTarget(kind, item, delta) {
   const list = itemsOf(kind);
-  const from = indexIn(kind, id);
-  const to = from + delta;
-  if (from < 0 || to < 0 || to >= list.length) return;
+  const from = indexIn(kind, item.id);
+  if (from < 0) return -1;
+  if (kind !== 'note') {
+    const to = from + delta;
+    return to >= 0 && to < list.length ? to : -1;
+  }
+  const g = item.group || '';
+  const same = [];
+  list.forEach((c, idx) => { if ((c.group || '') === g) same.push(idx); });
+  const pos = same.indexOf(from);
+  const target = pos >= 0 ? same[pos + delta] : undefined;
+  return target === undefined ? -1 : target;
+}
+
+async function moveDocBy(kind, id, delta) {
+  const item = itemsOf(kind).find((c) => c.id === id);
+  if (!item) return;
+  const to = groupMoveTarget(kind, item, delta);
+  if (to < 0) return;
   try {
     await reorderDoc(kind, id, to);
   } catch (err) {
@@ -228,11 +244,9 @@ async function moveDocBy(kind, id, delta) {
 }
 
 function reorderMenuEntries(kind, item) {
-  const list = itemsOf(kind);
-  const i = indexIn(kind, item.id);
   return [
-    { label: 'Переместить выше', disabled: i <= 0, onClick: () => moveDocBy(kind, item.id, -1) },
-    { label: 'Переместить ниже', disabled: i < 0 || i >= list.length - 1, onClick: () => moveDocBy(kind, item.id, 1) },
+    { label: 'Переместить выше', disabled: groupMoveTarget(kind, item, -1) < 0, onClick: () => moveDocBy(kind, item.id, -1) },
+    { label: 'Переместить ниже', disabled: groupMoveTarget(kind, item, 1) < 0, onClick: () => moveDocBy(kind, item.id, 1) },
   ];
 }
 

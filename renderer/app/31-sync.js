@@ -46,6 +46,7 @@ async function applyExternal(files) {
     refreshLists();
     refreshTotals();
     if (currentId && !dirty && !itemsOf(currentKind).some((c) => c.id === currentId)) showNothing(); // удалили на другом устройстве
+    if (noteId && !noteDirty && !itemsOf('note').some((c) => c.id === noteId)) resetNote();
     if (p2.id && !project.chapters.some((c) => c.id === p2.id)) await closePane2();
   }
 

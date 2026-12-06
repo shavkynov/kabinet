@@ -165,6 +165,17 @@ function wireChrome() {
   bindSetting('#setPaper', 'paper', (el) => el.value);
   bindSetting('#setFont', 'font', (el) => el.value);
   bindSetting('#setNoteFont', 'noteFont', (el) => el.value);
+  if ($('#quickNoteFont')) bindSetting('#quickNoteFont', 'noteFont', (el) => el.value);
+  for (const [sel, key] of [['#quickNoteSize', 'noteSize'], ['#quickNoteLine', 'noteLine']]) {
+    const el = $(sel);
+    if (!el) continue;
+    const lim = LIMITS[key];
+    el.addEventListener('input', () => {
+      settings[key] = Number(Math.min(lim.max, Math.max(lim.min, Number(el.value))).toFixed(lim.decimals));
+      applySettings();
+      saveSettings();
+    });
+  }
   bindSetting('#setFontName', 'fontName', (el) => cleanFontName(el.value));
   bindSetting('#setPara', 'para', (el) => el.value);
   bindSetting('#setParaFocus', 'paraFocus', (el) => el.checked);
@@ -226,6 +237,9 @@ function wireChrome() {
       hideCommentPop();
     } else if (anyPanelOpen()) {
       closePanels();
+    } else if ($('#noteStyleBox') && !$('#noteStyleBox').hidden) {
+      $('#noteStyleBox').hidden = true;
+      if ($('#btnNoteFont')) $('#btnNoteFont').classList.remove('on');
     } else if (document.body.classList.contains('focus-mode')) {
       toggleFocusMode(false);
     }

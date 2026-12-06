@@ -237,6 +237,7 @@ body.mob .cf-x {
 }
 body.mob .panel button { min-height: 44px; }
 body.mob .side-plus { min-width: 44px; min-height: 44px; }
+body.mob .group-plus { opacity: 1; min-width: 34px; min-height: 34px; font-size: 18px; }
 body.mob .panel :is(button, input, select, textarea):focus-visible,
 body.mob .mob-sheet :is(button, input, select, textarea):focus-visible {
   outline: 2px solid var(--accent);
