@@ -120,3 +120,75 @@ test('native shutdown has a quit guard and no forced five-second close', () => {
   assert.doesNotMatch(main, /Если окно не ответило за 5 секунд/);
   assert.doesNotMatch(main, /let w = window\.clone\(\);\s*std::thread::spawn/);
 });
+
+// ---- Последний обмен с облаком перед выходом ----
+function cloudCloseContext(dav, extra = {}) {
+  const calls = [];
+  const context = {
+    api: { dav: async (op, ...args) => { calls.push(op); return dav(op, ...args); } },
+    window: { __TAURI__: {}, addEventListener() {} },
+    dirty: false, noteDirty: false, cmtDirty: false, cmDirty: false,
+    p2: { dirty: false, token: 0 }, openToken: 0, noteToken: 0, cmToken: 0,
+    refreshCommentAnchors() {}, console, Date, Promise, setTimeout, clearTimeout, String, Error,
+    flushDoc: async () => true, flushNote: async () => true, flushComments: async () => true,
+    flushChapMeta: async () => true, flushPane2: async () => true,
+    ...extra,
+  };
+  vm.createContext(context);
+  vm.runInContext(saveSource, context);
+  // flush() объявлена в самом файле и вызывает эти функции; подставляем успешные
+  context.flushDoc = async () => true;
+  context.setStatus = () => {}; // строка состояния живёт в интерфейсе и здесь не нужна
+  return { context, calls };
+}
+const linked = { linked: true };
+test('выход ждёт обмен с облаком и закрывается, когда он завершён', async () => {
+  const { context, calls } = cloudCloseContext(async (op) => op === 'status' ? linked : { linked: true, status: 'done', lastSync: 1 });
+  assert.equal(await context.api.prepareClose(), true);
+  assert.deepEqual(calls, ['status', 'syncNow']);
+});
+test('без связи с облаком выход не делает обмен', async () => {
+  const { context, calls } = cloudCloseContext(async () => ({ linked: false }));
+  assert.equal(await context.api.prepareClose(), true);
+  assert.deepEqual(calls, ['status']);
+});
+test('если локальное сохранение не удалось, обмен с облаком не запускается', async () => {
+  const { context, calls } = cloudCloseContext(async () => linked);
+  context.flushNote = async () => false;
+  assert.equal(await context.api.prepareClose(), false);
+  assert.deepEqual(calls, []);
+});
+for (const [name, answer, expected] of [
+  ['ошибка облака', { linked: true, status: 'error', error: 'нет сети' }, /нет сети\./],
+  ['пропущенный обмен', { linked: true, status: 'skipped' }, /другой обмен/],
+  ['остановленный обмен', { linked: true, status: 'stopped' }, /остановлен/],
+]) {
+  test('выход отменяется, если ' + name + ', и повторное закрытие выходит без отправки', async () => {
+    let sync = answer;
+    const { context, calls } = cloudCloseContext(async (op) => op === 'status' ? linked : sync);
+    await assert.rejects(context.api.prepareClose(), (error) => {
+      assert.equal(error.cloudPush, true);
+      assert.match(error.message, /не отправлен/);
+      assert.match(error.message, expected);
+      return true;
+    });
+    assert.equal(await context.api.prepareClose(), true); // второй раз: выход без отправки
+    assert.deepEqual(calls, ['status', 'syncNow']);
+    sync = { linked: true, status: 'done' };
+    assert.equal(await context.api.prepareClose(), true);
+    assert.deepEqual(calls, ['status', 'syncNow', 'status', 'syncNow']); // после «пропуска» снова пробуем отправить
+  });
+}
+test('выход не зависает, если облако не отвечает: обмен останавливается, закрытие отменяется', async () => {
+  const realSetTimeout = setTimeout;
+  const { context, calls } = cloudCloseContext(
+    (op) => op === 'status' ? linked : op === 'syncNow' ? new Promise(() => {}) : true,
+    { setTimeout: (fn) => realSetTimeout(fn, 5) },
+  );
+  await assert.rejects(context.api.prepareClose(), (error) => error.cloudPush === true && /слишком долго/.test(error.message));
+  assert.deepEqual(calls, ['status', 'syncNow', 'stopPass']);
+});
+test('мост показывает сбой отправки в облако без слов «изменения не сохранены»', () => {
+  const bridge = fs.readFileSync(path.join(__dirname, '../desktop/bridge.src.js'), 'utf8');
+  assert.match(bridge, /error\.cloudPush/);
+});
