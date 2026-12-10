@@ -359,6 +359,20 @@ async fn switch_sync(dav: &Arc<DavApi>, dir: Option<PathBuf>) {
     }).await;
 }
 
+/// Как switch_sync, но перед остановкой прежний проект отдаёт облаку последние правки
+/// (закрытие проекта, переход к другому). Не дольше 20 с; при сбое — нативное предупреждение,
+/// правки остаются на диске и уйдут при следующем открытии.
+async fn push_then_switch(dav: &Arc<DavApi>, dir: Option<PathBuf>) {
+    let d = dav.clone();
+    let failed = tauri::async_runtime::spawn_blocking(move || d.link.push_and_stop(std::time::Duration::from_secs(20))).await.ok().flatten();
+    if let Some(why) = failed {
+        applog::warn(format!("финальная выгрузка перед закрытием проекта: {}", why));
+        let text = format!("Проект сохранён на этом компьютере, но последние правки в облако не отправлены: {}.\n\nОни уйдут, когда вы снова откроете этот проект здесь. На других устройствах пока будет прежняя версия.", why);
+        rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title("Синхронизация").set_description(text).show().await;
+    }
+    switch_sync(dav, dir).await;
+}
+
 /// Выбор копии нативным диалогом и согласованное восстановление (обмен на время восстановления останавливается).
 async fn restore_interactive(app: &tauri::AppHandle, dir: PathBuf, dav: Arc<DavApi>) -> Result<Option<Vec<String>>, String> {
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -426,6 +440,8 @@ fn set_current(state: &State<'_, AppState>, dir: Option<PathBuf>) {
 
 async fn open_at(app: &tauri::AppHandle, state: &State<'_, AppState>, dav: &Arc<DavApi>, dir: &Path) -> Result<Value, String> {
     let proj = store::open_project(dir)?;
+    // Прежний проект отдаёт правки облаку, пока он ещё текущий: его события не уходят чужому проекту.
+    push_then_switch(dav, None).await;
     set_current(state, Some(dir.to_path_buf()));
     let _ = backup_now(app, dir);
     switch_sync(dav, Some(dir.to_path_buf())).await;
@@ -674,8 +690,8 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             let Some(parent) = pick_folder("Где создать проект?").await else { return Ok(Value::Null) };
             let dir = parent.join(folder);
             let proj = store::create_project(&dir, &name, arg_opt_str(a, 1).as_deref())?;
+            push_then_switch(&dav, None).await;
             set_current(&state, Some(dir.clone()));
-            switch_sync(&dav, None).await;
             store::recents_add(&recents_file(&app)?, &dir.to_string_lossy(), proj["name"].as_str().unwrap_or(""))?;
             Ok(proj)
         }
@@ -688,7 +704,7 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             if !store::recents_has(&recents_file(&app)?, &p) { return Err("Этого проекта нет в списке недавних.".into()); }
             open_at(&app, &state, &dav, Path::new(&p)).await
         }
-        "project:close" => { if let Ok(d) = current_dir(&state) { let _ = backup_now(&app, &d); } set_current(&state, None); switch_sync(&dav, None).await; Ok(json!(true)) }
+        "project:close" => { if let Ok(d) = current_dir(&state) { let _ = backup_now(&app, &d); } push_then_switch(&dav, None).await; set_current(&state, None); Ok(json!(true)) }
         "project:reload" => store::open_project(&current_dir(&state)?),
         "chapter:add" => store::add_chapter(&current_dir(&state)?, arg_opt_str(a, 0).as_deref()),
         "project:rename" => {
