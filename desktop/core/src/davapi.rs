@@ -102,6 +102,13 @@ impl DavApi {
         }
     }
 
+    /// Копия этого облачного проекта, уже лежащая на компьютере.
+    pub fn local_copy(&self, session: &str, root: &str) -> R<Option<PathBuf>> {
+        let mut acc = self.session(session)?;
+        acc.root = root.to_string();
+        Ok(self.link.local_copy(&acc))
+    }
+
     /// Куда положить копию облачного проекта: «parent/Имя», при занятом имени — «Имя 2», «Имя 3»…
     pub fn open_target(&self, session: &str, root: &str, parent: &Path) -> R<(Acc, PathBuf)> {
         let mut acc = self.session(session)?;
@@ -154,6 +161,24 @@ mod tests {
         a.link.stop();
         assert_eq!(a.call("detach", &[], Some(&dir)).unwrap(), json!(true));
         assert!(a.call("browse", &[json!("нет такого")], None).unwrap_err().contains("устарел"));
+    }
+
+    #[test]
+    fn local_copy_is_found_after_open() {
+        let s = FakeServer::new();
+        s.put("Кабинет/Роман/project.json", br#"{"name":"R","chapters":[]}"#);
+        let a = api(&s, &tmpdir("data"));
+        let ticket = a.yandex.test_ticket(OAUTH_USER, &oauth_pass());
+        let r = a.call("login", &[json!({ "preset": "yandex", "user": OAUTH_USER, "pass": ticket })], None).unwrap();
+        let id = r["session"].as_str().unwrap();
+        assert_eq!(a.local_copy(id, "/Кабинет/Роман").unwrap(), None);
+        let (acc, target) = a.open_target(id, "/Кабинет/Роман", &tmpdir("parent")).unwrap();
+        a.link.open_remote(&acc, &target).unwrap();
+        let found = a.local_copy(id, "/Кабинет/Роман/").unwrap().expect("копия не найдена");
+        assert_eq!(std::fs::canonicalize(found).unwrap(), std::fs::canonicalize(&target).unwrap());
+        assert_eq!(a.local_copy(id, "/Кабинет/Другой").unwrap(), None);
+        std::fs::remove_dir_all(&target).unwrap();
+        assert_eq!(a.local_copy(id, "/Кабинет/Роман").unwrap(), None, "удалённая копия не предлагается");
     }
 
     #[test]

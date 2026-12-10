@@ -893,7 +893,21 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
         "dav:yandexCancel" => { dav.yandex.cancel(); Ok(json!(true)) }
         "dav:open" => {
             let (session, root) = (arg_str(a, 0)?, arg_str(a, 1)?);
-            let Some(parent) = pick_folder("Где сохранить копию проекта на этом компьютере?").await else { return Ok(Value::Null) };
+            // Проект уже скачан на этот компьютер: открываем ту же копию, а не создаём «Имя 2».
+            if let Some(dir) = dav.local_copy(&session, &root)? {
+                return open_at(&app, &state, &dav, &dir).await;
+            }
+            // Место не спрашиваем: копия ложится в «Документы/Кабинет».
+            // Диалог выбора папки здесь принимали за требование открыть проект, которого на компьютере нет.
+            let parent = match app.path().document_dir() {
+                Ok(docs) => docs.join("Кабинет"),
+                Err(e) => {
+                    applog::warn(format!("нет папки «Документы»: {}", e));
+                    let Some(p) = pick_folder("Где сохранить копию проекта на этом компьютере?").await else { return Ok(Value::Null) };
+                    p
+                }
+            };
+            std::fs::create_dir_all(&parent).map_err(|e| format!("Не удалось создать папку «{}»: {}", parent.display(), e))?;
             let (acc, target) = dav.open_target(&session, &root, &parent)?;
             // Текущий проект остаётся открытым, пока копия из облака не готова: при ошибке ничего не теряется.
             let d = dav.clone();
@@ -902,7 +916,12 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
                 applog::warn(format!("открытие из облака «{}» в «{}»: {}", root, target.display(), e));
                 return Err(e);
             }
-            open_at(&app, &state, &dav, &target).await
+            let proj = open_at(&app, &state, &dav, &target).await?;
+            rfd::AsyncMessageDialog::new()
+                .set_title("Проект открыт")
+                .set_description(format!("Копия проекта сохранена на этом компьютере:\n{}", target.display()))
+                .show().await;
+            Ok(proj)
         }
         "dav:info" => {
             let dir = state.current.lock().ok().and_then(|g| g.clone());

@@ -253,6 +253,18 @@ impl DavLink {
         Some(Acc { url: s("url"), user: s("user"), pass, root: s("root"), label: s("label") })
     }
 
+    /// Уже скачанная на этот компьютер копия той же облачной папки, если она на месте.
+    pub fn local_copy(&self, acc: &Acc) -> Option<PathBuf> {
+        let trim = |s: &str| s.trim_matches('/').to_string();
+        self.load_links().into_iter()
+            .filter(|(_, v)| {
+                let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("");
+                s("url") == acc.url && s("user") == acc.user && trim(s("root")) == trim(&acc.root)
+            })
+            .map(|(dir, _)| PathBuf::from(dir))
+            .find(|dir| dir.join("project.json").is_file())
+    }
+
     fn set_link(&self, dir: &Path, acc: Option<&Acc>) -> R<()> {
         let mut map = self.load_links();
         match acc {
