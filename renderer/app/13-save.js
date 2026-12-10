@@ -198,12 +198,63 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 }
 
 
+// Последний обмен с облаком перед выходом. Раньше на выходе обмен просто останавливался: правка, сохранённая
+// за секунды до закрытия, оставалась только на этом компьютере и до следующего запуска на нём не попадала на
+// другие устройства. Теперь выход ждёт обмен (не дольше CLOUD_CLOSE_WAIT_MS), а если облако не ответило,
+// закрытие отменяется с понятным сообщением; повторное закрытие в течение CLOUD_CLOSE_SKIP_MS выходит без отправки
+// (нет сети, облако недоступно): текст при этом уже записан на компьютере и уйдёт при следующем запуске.
+const CLOUD_CLOSE_WAIT_MS = 20000;
+const CLOUD_CLOSE_SKIP_MS = 120000;
+let cloudCloseSkipUntil = 0;
+
+function cloudCloseText(source, ...args) {
+  return typeof t === 'function' ? t(source, ...args) : source.replace(/\{(\d+)\}/g, (_, i) => args[Number(i)]);
+}
+
+function cloudCloseFailure(reason) {
+  let why = String(reason || '').trim();
+  if (typeof tdom === 'function') why = tdom(why);
+  if (!/[.!?…]$/.test(why)) why += '.';
+  const err = new Error(cloudCloseText('Текст сохранён на этом компьютере, но в облако не отправлен: {0} На других устройствах пока будет прежняя версия. Закройте окно ещё раз, чтобы выйти без отправки.', why));
+  err.cloudPush = true;
+  cloudCloseSkipUntil = Date.now() + CLOUD_CLOSE_SKIP_MS;
+  return err;
+}
+
+async function pushToCloudBeforeClose() {
+  if (typeof api.dav !== 'function') return true;
+  if (Date.now() < cloudCloseSkipUntil) { cloudCloseSkipUntil = 0; return true; }
+  let status;
+  try { status = await api.dav('status'); } catch { return true; } // нет связи с облаком в настройках: нечего отправлять
+  if (!status || !status.linked) return true;
+  if (typeof setStatus === 'function') setStatus('ok', cloudCloseText('Отправляю правки в облако перед закрытием…'));
+  let timer = 0;
+  const outcome = await Promise.race([
+    api.dav('syncNow').then((value) => ({ value }), (error) => ({ error })),
+    new Promise((resolve) => { timer = setTimeout(() => resolve({ timeout: true }), CLOUD_CLOSE_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
+  if (outcome.timeout) {
+    Promise.resolve(api.dav('stopPass')).catch(() => {}); // остановить обмен: новых записей он уже не сделает
+    throw cloudCloseFailure(cloudCloseText('облако отвечает слишком долго.'));
+  }
+  if (outcome.error) throw cloudCloseFailure(String(outcome.error.message || outcome.error));
+  const result = outcome.value || {};
+  if (!result.linked) return true; // связь отключили, пока шло закрытие
+  if (result.error) throw cloudCloseFailure(String(result.error));
+  if (result.status === 'skipped') throw cloudCloseFailure(cloudCloseText('в это время шёл другой обмен.'));
+  if (result.status === 'stopped') throw cloudCloseFailure(cloudCloseText('обмен был остановлен.'));
+  return true; // «Был конфликт» не мешает закрытию: чужая версия лежит в папке «Конфликты»
+}
+
 if (window.__TAURI__) {
   api.prepareClose = async () => {
     openToken += 1;
     p2.token += 1;
     noteToken += 1;
     cmToken += 1;
-    return flush();
+    const saved = await flush();
+    if (saved !== true) return saved;
+    return pushToCloudBeforeClose();
   };
 }

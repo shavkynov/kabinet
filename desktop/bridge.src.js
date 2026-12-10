@@ -20,6 +20,8 @@ const { createCloseCoordinator } = require('./close-coordinator');
     cancel: () => invokeCall('app:close-cancel'),
     report: (error) => {
       console.error('close canceled:', error);
+      // Сбой отправки в облако: текст на компьютере записан, поэтому «изменения не сохранены» было бы неправдой.
+      if (error && error.cloudPush) { window.alert(error.message); return; }
       window.alert('Закрытие отменено: изменения не сохранены. Окно и текст оставлены открытыми. ' + (error && error.message || String(error)));
     },
     lock: () => {
