@@ -466,13 +466,51 @@ impl DavLink {
     }
 
     /// Копирует проект из сетевой папки в новый локальный каталог и связывает его.
+    /// Открытый проект не трогает: вызывающий закрывает его только после успеха.
+    /// При ошибке частично созданная папка `target` убирается (open_target выбирает несуществующую).
     pub fn open_remote(&self, acc: &Acc, target: &Path) -> R<bool> {
         let _g = self.config.lock().unwrap();
-        let mut probe = self.folder_sync(target, acc)?;
-        if !probe.has_project()? { return Err("В выбранной папке нет проекта Кабинета.".into()); }
-        probe.import_all()?;
-        self.set_link(target, Some(acc))?;
-        Ok(true)
+        let existed = target.exists();
+        let result = (|| -> R<bool> {
+            let mut probe = self.folder_sync(target, acc)?;
+            let has = probe.has_project().map_err(|e| format!("Не удалось прочитать облачную папку «{}»: {}", acc.root, e))?;
+            if !has {
+                return Err(format!(
+                    "В облачной папке «{}» нет файла project.json, поэтому проект не открыт. Либо выбрана не сама папка проекта (нужна «Кабинет/Название», а не «Кабинет»), либо проект с телефона ещё не выгружен полностью: откройте его на телефоне, дождитесь синхронизации и повторите.",
+                    acc.root
+                ));
+            }
+            probe.import_all().map_err(|e| format!("Не удалось скопировать проект из облака в «{}»: {}", target.display(), e))?;
+            self.set_link(target, Some(acc))?;
+            Ok(true)
+        })();
+        if result.is_err() && !existed { let _ = std::fs::remove_dir_all(target); }
+        result
+    }
+
+    /// Финальный обмен открытого проекта перед закрытием или сменой проекта, не дольше `wait`;
+    /// затем сессия останавливается как в `stop`. Возвращает текст ошибки, если правки могли не уйти.
+    pub fn push_and_stop(&self, wait: Duration) -> Option<String> {
+        let work = self.cur.lock().unwrap().as_ref().map(|w| (w.shared.clone(), w.sync.clone()));
+        let Some((shared, sync)) = work else { return None };
+        if shared.stop.load(Ordering::SeqCst) { self.stop_work(); return None; }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ev = self.on_event.clone();
+        let sh = shared.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + wait;
+            while sh.busy.load(Ordering::SeqCst) && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(100)); }
+            let _ = tx.send(run_pass(&sh, &sync, &ev));
+        });
+        let res = match rx.recv_timeout(wait) {
+            Ok(PassOutcome::Done) => None,
+            Ok(PassOutcome::Error) => Some(shared.st.lock().unwrap().last_error.clone()),
+            Ok(PassOutcome::Skipped) => Some("в это время шёл другой обмен".into()),
+            Ok(PassOutcome::Stopped) => Some("обмен был остановлен".into()),
+            Err(_) => Some("облако отвечает слишком долго".into()),
+        };
+        self.stop_work(); // по таймауту проход отменяется флагом и новых записей не делает
+        res
     }
 
     pub fn detach(&self, dir: &Path) -> R<bool> {
@@ -797,6 +835,46 @@ mod tests {
         assert!(d.open_remote(&acc(), &target).unwrap());
         assert_eq!(std::fs::read_to_string(target.join("Главы/aaaaaa.md")).unwrap(), "текст");
         assert!(d.link_of(&target).is_some());
+    }
+
+    #[test]
+    fn open_remote_without_project_json_says_so_and_cleans_up() {
+        let s = FakeServer::new();
+        let d = link(&tmpdir("data"), &s, Default::default());
+        // папка с телефона без project.json: главы есть, корня проекта нет
+        s.put("Кабинет/Роман/Главы/aaaaaa.md", "текст".as_bytes());
+        let target = tmpdir("target").join("Роман");
+        let err = d.open_remote(&acc(), &target).unwrap_err();
+        assert!(err.contains("project.json"), "причина названа: {}", err);
+        assert!(!target.exists(), "пустая папка на компьютере не остаётся");
+        assert!(d.link_of(&target).is_none());
+    }
+
+    #[test]
+    fn open_remote_failure_keeps_current_project_session() {
+        let s = FakeServer::new();
+        let d = link(&tmpdir("data"), &s, Default::default());
+        let dir = tmpdir("proj");
+        project(&dir);
+        d.attach(&dir, &acc(), "ask").unwrap();
+        let other = Acc { root: "/Пусто".into(), ..acc() };
+        assert!(d.open_remote(&other, &tmpdir("t").join("Пусто")).is_err());
+        assert_eq!(d.sync_now().unwrap()["status"], json!("done"), "обмен открытого проекта не остановлен");
+        d.stop();
+    }
+
+    #[test]
+    fn push_and_stop_uploads_last_edit() {
+        let s = FakeServer::new();
+        let d = link(&tmpdir("data"), &s, Default::default());
+        let dir = tmpdir("proj");
+        project(&dir);
+        d.attach(&dir, &acc(), "ask").unwrap();
+        std::fs::write(dir.join("Главы/aaaaaa.md"), "последняя правка").unwrap();
+        assert_eq!(d.push_and_stop(Duration::from_secs(10)), None);
+        assert_eq!(s.get("Кабинет/Роман/Главы/aaaaaa.md").unwrap(), "последняя правка".as_bytes());
+        assert_eq!(d.sync_now().unwrap_err(), "Проект не связан с сетевой папкой.", "сессия остановлена");
+        assert_eq!(d.push_and_stop(Duration::from_secs(1)), None, "без сессии ничего не делает");
     }
 
     #[test]

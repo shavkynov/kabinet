@@ -879,11 +879,13 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             let (session, root) = (arg_str(a, 0)?, arg_str(a, 1)?);
             let Some(parent) = pick_folder("Где сохранить копию проекта на этом компьютере?").await else { return Ok(Value::Null) };
             let (acc, target) = dav.open_target(&session, &root, &parent)?;
-            set_current(&state, None);
-            switch_sync(&dav, None).await;
+            // Текущий проект остаётся открытым, пока копия из облака не готова: при ошибке ничего не теряется.
             let d = dav.clone();
             let t = target.clone();
-            tauri::async_runtime::spawn_blocking(move || d.link.open_remote(&acc, &t)).await.map_err(|e| e.to_string())??;
+            if let Err(e) = tauri::async_runtime::spawn_blocking(move || d.link.open_remote(&acc, &t)).await.map_err(|e| e.to_string())? {
+                applog::warn(format!("открытие из облака «{}» в «{}»: {}", root, target.display(), e));
+                return Err(e);
+            }
             open_at(&app, &state, &dav, &target).await
         }
         "dav:info" => {

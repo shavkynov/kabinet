@@ -1072,4 +1072,7 @@ module.exports = {
   "Гарнитура заметок": "Notes typeface",
   "Размер шрифта заметок": "Notes font size",
   "Межстрочный интервал заметок": "Notes line height",
+  "В облачной папке «{0}» нет файла project.json, поэтому проект не открыт. Либо выбрана не сама папка проекта (нужна «Кабинет/Название», а не «Кабинет»), либо проект с телефона ещё не выгружен полностью: откройте его на телефоне, дождитесь синхронизации и повторите.": "The cloud folder “{0}” has no project.json, so the project was not opened. Either this is not the project folder itself (choose “Кабинет/Name”, not “Кабинет”), or the project from the phone has not been fully uploaded yet: open it on the phone, wait for sync, and try again.",
+  "Не удалось прочитать облачную папку «{0}»: {1}": "Could not read the cloud folder “{0}”: {1}",
+  "Не удалось скопировать проект из облака в «{0}»: {1}": "Could not copy the project from the cloud to “{0}”: {1}",
 };
