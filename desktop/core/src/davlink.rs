@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -82,6 +82,12 @@ struct Shared {
     /// Остановить только идущий проход (сессия остаётся рабочей). Сбрасывается в начале каждого прохода.
     pass: Arc<AtomicBool>,
     busy: AtomicBool,
+    /// Счётчик ожидающих ручного или финального прохода: пока > 0, фоновый поток
+    /// не должен перехватывать слот между концом ожидания и запуском `run_pass`.
+    manual_waiting: AtomicUsize,
+    /// Короткий мьютекс захвата `busy`: гарантирует, что фоновый поток увидит `manual_waiting > 0`
+    /// и не влезет в слот после проверки `busy` в `run_pass_until`.
+    acquire: Mutex<()>,
     /// Один признак «проход идёт» на проект: пока слот занят, второй проход того же проекта
     /// откладывается. Слот освобождается при любом выходе из прохода, включая ошибку и отмену.
     pass_slots: PassSlots,
@@ -163,15 +169,30 @@ fn dav_of(http: Box<dyn Http>, acc: &Acc, root: Option<&str>) -> R<Rm> {
     Ok(Box::new(YandexDisk::new(http, &acc.pass, root)?))
 }
 
-fn run_pass(shared: &Arc<Shared>, sync: &Mutex<FolderSync<Rm>>, on_event: &OnEvent) -> PassOutcome {
+struct BusyGuard<'a>(&'a AtomicBool);
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); }
+}
+
+fn try_claim_busy(shared: &Shared, for_bg: bool) -> bool {
+    let _g = shared.acquire.lock().unwrap();
+    if (for_bg && shared.manual_waiting.load(Ordering::SeqCst) > 0) || shared.busy.load(Ordering::SeqCst) {
+        return false;
+    }
+    shared.busy.store(true, Ordering::SeqCst);
+    true
+}
+
+fn run_pass(shared: &Arc<Shared>, sync: &Mutex<FolderSync<Rm>>, on_event: &OnEvent, for_bg: bool) -> PassOutcome {
     // Остановка сессии запрещает НОВЫЕ проходы. Уже идущий проход доигрывает текущий запрос,
     // но новых записей не делает (cancel-флаг в FolderSync).
     if shared.stop.load(Ordering::SeqCst) { return PassOutcome::Stopped; }
-    if shared.busy.swap(true, Ordering::SeqCst) { return PassOutcome::Skipped; }
+    if !try_claim_busy(shared, for_bg) { return PassOutcome::Skipped; }
+    let busy_guard = BusyGuard(&shared.busy);
     // Один признак «проход идёт» на проект: пока слот занят прежним проходом (в т.ч. отцепленным
-    // после stop), второй проход того же проекта откладывается. Слот снимается на любом выходе.
-    let Some(_slot) = begin_pass(&shared.pass_slots, &shared.dir) else {
-        shared.busy.store(false, Ordering::SeqCst);
+    // после stop), второй проход того же проекта откладывается. Слот снимается на любом выходе
+    // строго до сброса `busy` (reverse drop order + явный `drop(slot)` ниже).
+    let Some(slot) = begin_pass(&shared.pass_slots, &shared.dir) else {
         return PassOutcome::Skipped;
     };
     let started = now_ms();
@@ -183,7 +204,8 @@ fn run_pass(shared: &Arc<Shared>, sync: &Mutex<FolderSync<Rm>>, on_event: &OnEve
         Err(_) => Err("Внутренний замок синхронизации недоступен.".to_string()),
     };
     *shared.quiet_until.lock().unwrap() = Instant::now() + Duration::from_secs(3);
-    shared.busy.store(false, Ordering::SeqCst);
+    drop(slot);
+    drop(busy_guard);
     // Уже отправленный запрос не отзываем задним числом: результат пришёл в контексте ИСХОДНОЙ сессии.
     // После остановки он не считается успехом и не обновляет интерфейс другого проекта.
     if shared.stop.load(Ordering::SeqCst) { return PassOutcome::Stopped; }
@@ -211,6 +233,50 @@ fn run_pass(shared: &Arc<Shared>, sync: &Mutex<FolderSync<Rm>>, on_event: &OnEve
             on_event(&shared.dir, Event::Error(e));
             PassOutcome::Error
         }
+    }
+}
+
+struct ManualWaitGuard<'a>(&'a AtomicUsize);
+impl<'a> ManualWaitGuard<'a> {
+    fn new(c: &'a AtomicUsize) -> Self {
+        c.fetch_add(1, Ordering::SeqCst);
+        Self(c)
+    }
+}
+impl Drop for ManualWaitGuard<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
+}
+
+/// Дождаться свободного слота (удерживая фоновый цикл от перехвата) и выполнить `run_pass`.
+/// Если `wait_detached_slot == false`, занятость слота старой отцепленной сессией (`busy == false`)
+/// сразу возвращает `PassOutcome::Skipped`, а ожидание идёт только за активным проходом текущей сессии.
+/// Возвращает `None`, если за `wait` слот так и не освободился.
+fn run_pass_until(
+    shared: &Arc<Shared>,
+    sync: &Mutex<FolderSync<Rm>>,
+    on_event: &OnEvent,
+    wait: Duration,
+    wait_detached_slot: bool,
+) -> Option<PassOutcome> {
+    let _guard = ManualWaitGuard::new(&shared.manual_waiting);
+    let deadline = Instant::now() + wait;
+    loop {
+        while shared.busy.load(Ordering::SeqCst) {
+            if shared.stop.load(Ordering::SeqCst) { return Some(PassOutcome::Stopped); }
+            if Instant::now() >= deadline { return None; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if shared.stop.load(Ordering::SeqCst) { return Some(PassOutcome::Stopped); }
+        let outcome = run_pass(shared, sync, on_event, false);
+        if outcome == PassOutcome::Skipped
+            && !shared.stop.load(Ordering::SeqCst)
+            && (shared.busy.load(Ordering::SeqCst) || wait_detached_slot)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        return Some(outcome);
     }
 }
 
@@ -320,6 +386,8 @@ impl DavLink {
         let shared = Arc::new(Shared {
             dir: dir.to_path_buf(),
             stop: Arc::new(AtomicBool::new(false)), pass: Arc::new(AtomicBool::new(false)), busy: AtomicBool::new(false),
+            manual_waiting: AtomicUsize::new(0),
+            acquire: Mutex::new(()),
             pass_slots: self.pass_slots.clone(),
             dirty_at: Mutex::new(None), quiet_until: Mutex::new(Instant::now()), st: Mutex::new(St::default()),
         });
@@ -353,9 +421,9 @@ impl DavLink {
                     std::thread::sleep(Duration::from_millis(250));
                     if sh.stop.load(Ordering::SeqCst) { break; }
                     let dirty = sh.dirty_at.lock().unwrap().map(|t| t.elapsed() >= PUSH_DELAY).unwrap_or(false);
-                    if dirty || last_pass.elapsed() >= PASS {
+                    if (dirty || last_pass.elapsed() >= PASS) && sh.manual_waiting.load(Ordering::SeqCst) == 0 {
                         *sh.dirty_at.lock().unwrap() = None;
-                        run_pass(&sh, &sy, &ev);
+                        run_pass(&sh, &sy, &ev, true);
                         last_pass = Instant::now();
                     }
                 }
@@ -407,9 +475,8 @@ impl DavLink {
             return Ok(v);
         }
         shared.st.lock().unwrap().conflict = false;
-        // если фоновый проход уже идёт, подождать его конца и запустить свой
-        for _ in 0..600 { if !shared.busy.load(Ordering::SeqCst) { break; } std::thread::sleep(Duration::from_millis(100)); }
-        let outcome = run_pass(&shared, &sync, &self.on_event);
+        let outcome = run_pass_until(&shared, &sync, &self.on_event, Duration::from_secs(60), false)
+            .unwrap_or(PassOutcome::Skipped);
         let mut v = self.status(Some(&dir));
         // Фактический исход, а не «успешное» состояние: пропуск/остановка видны в UI.
         v["status"] = json!(match outcome {
@@ -430,10 +497,19 @@ impl DavLink {
         Ok(acc)
     }
 
-    pub fn browse(&self, acc: &Acc, at: &str) -> R<Vec<Value>> {
+    pub fn browse_info(&self, acc: &Acc, at: &str) -> R<(Vec<Value>, bool)> {
         if !is_oauth_user(&acc.user) { return Err("Вход по паролю больше не поддерживается. Подключите Яндекс Диск заново.".into()); }
-        let v = yandexdisk::browse_folders((self.make_http)(), &acc.pass, at)?;
-        Ok(v.into_iter().map(|(name, path)| json!({ "name": name, "path": path })).collect())
+        let (v, has_project) = yandexdisk::browse_folder_info((self.make_http)(), &acc.pass, at)?;
+        Ok((v.into_iter().map(|(name, path)| json!({ "name": name, "path": path })).collect(), has_project))
+    }
+
+    pub fn browse(&self, acc: &Acc, at: &str) -> R<Vec<Value>> {
+        self.browse_info(acc, at).map(|(folders, _)| folders)
+    }
+
+    pub fn has_openable_project(&self, acc: &Acc) -> R<bool> {
+        use crate::remote::Remote;
+        Ok(dav_of((self.make_http)(), acc, None)?.read("project.json")?.is_some())
     }
 
     pub fn make_folder(&self, acc: &Acc, at: &str, name: &str) -> R<String> {
@@ -485,7 +561,9 @@ impl DavLink {
         let existed = target.exists();
         let result = (|| -> R<bool> {
             let mut probe = self.folder_sync(target, acc)?;
-            let has = probe.has_project().map_err(|e| format!("Не удалось прочитать облачную папку «{}»: {}", acc.root, e))?;
+            let has = probe.remote.read("project.json")
+                .map_err(|e| format!("Не удалось прочитать облачную папку «{}»: {}", acc.root, e))?
+                .is_some();
             if !has {
                 return Err(format!(
                     "В облачной папке «{}» нет файла project.json, поэтому проект не открыт. Либо выбрана не сама папка проекта (нужна «Кабинет/Название», а не «Кабинет»), либо проект с телефона ещё не выгружен полностью: откройте его на телефоне, дождитесь синхронизации и повторите.",
@@ -510,9 +588,8 @@ impl DavLink {
         let ev = self.on_event.clone();
         let sh = shared.clone();
         std::thread::spawn(move || {
-            let deadline = Instant::now() + wait;
-            while sh.busy.load(Ordering::SeqCst) && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(100)); }
-            let _ = tx.send(run_pass(&sh, &sync, &ev));
+            let outcome = run_pass_until(&sh, &sync, &ev, wait, true).unwrap_or(PassOutcome::Skipped);
+            let _ = tx.send(outcome);
         });
         let res = match rx.recv_timeout(wait) {
             Ok(PassOutcome::Done) => None,
@@ -821,6 +898,8 @@ mod tests {
             shared: Arc::new(Shared {
                 dir: dir.clone(),
                 stop: Arc::new(AtomicBool::new(false)), pass: Arc::new(AtomicBool::new(false)), busy: AtomicBool::new(false),
+                manual_waiting: AtomicUsize::new(0),
+                acquire: Mutex::new(()),
                 pass_slots: d.pass_slots.clone(),
                 dirty_at: Mutex::new(None), quiet_until: Mutex::new(Instant::now()), st: Mutex::new(St::default()),
             }),
@@ -890,6 +969,60 @@ mod tests {
     }
 
     #[test]
+    fn open_remote_rejects_folder_with_only_backup_json_without_project_json() {
+        let s = FakeServer::new();
+        let d = link(&tmpdir("data"), &s, Default::default());
+        s.put("Кабинет/Роман/project_backup.json", r#"{"name":"Роман"}"#.as_bytes());
+        let target = tmpdir("target").join("Роман");
+        let err = d.open_remote(&acc(), &target).unwrap_err();
+        assert!(err.contains("project.json"), "причина названа: {}", err);
+        assert!(!target.exists(), "папка не должна остаться");
+    }
+
+    #[test]
+    fn push_and_stop_and_sync_now_wait_for_busy_background_pass_without_false_skip() {
+        let s = FakeServer::new();
+        let data = tmpdir("data-wait");
+        let events: Arc<Mutex<Vec<String>>> = Default::default();
+        let gate = Gate::with_timeout(Duration::from_secs(3));
+        let _release = gate.allow_on_drop();
+        let armed = Arc::new(AtomicBool::new(false));
+        let d = Arc::new(slow_link(&data, &s, events, &gate, &armed));
+        let dir = tmpdir("proj-wait");
+        project(&dir);
+        d.folder_sync(&dir, &acc()).unwrap().export_all().unwrap();
+        d.set_link(&dir, Some(&acc())).unwrap();
+
+        armed.store(true, Ordering::SeqCst);
+        assert!(d.start(&dir));
+        gate.wait_reached(); // фоновый проход идёт и держит busy
+        std::fs::write(dir.join("Главы/aaaaaa.md"), "правка во время прохода").unwrap();
+
+        let d2 = Arc::clone(&d);
+        let h = std::thread::spawn(move || d2.sync_now());
+        std::thread::sleep(Duration::from_millis(80));
+        gate.allow();
+        let st = h.join().unwrap().unwrap();
+        assert_eq!(st["status"], json!("done"), "sync_now не должен ложно пропускаться: {st}");
+        assert_eq!(s.get("Кабинет/Роман/Главы/aaaaaa.md").unwrap(), "правка во время прохода".as_bytes());
+
+        // То же для push_and_stop при активном фоновом проходе
+        armed.store(true, Ordering::SeqCst);
+        std::fs::write(dir.join("Главы/aaaaaa.md"), "финальная правка").unwrap();
+        // Пробуждаем очередной фоновый проход через dirty_at
+        if let Some(w) = d.cur.lock().unwrap().as_ref() {
+            *w.shared.dirty_at.lock().unwrap() = Some(Instant::now() - PUSH_DELAY);
+        }
+        gate.wait_reached();
+        let d3 = Arc::clone(&d);
+        let h2 = std::thread::spawn(move || d3.push_and_stop(Duration::from_secs(5)));
+        std::thread::sleep(Duration::from_millis(80));
+        gate.allow();
+        assert_eq!(h2.join().unwrap(), None, "push_and_stop дожидается окончания фонового прохода и выгружает правку");
+        assert_eq!(s.get("Кабинет/Роман/Главы/aaaaaa.md").unwrap(), "финальная правка".as_bytes());
+    }
+
+    #[test]
     fn rejected_login_is_reported_without_linking() {
         struct Deny;
         impl Http for Deny { fn request(&self, _: crate::http::Req) -> Result<crate::http::Resp, String> { Ok(crate::http::Resp { status: 401, body: vec![], location: None }) } }
@@ -953,6 +1086,8 @@ mod tests {
                 dir: dir.clone(),
                 stop: Arc::new(AtomicBool::new(false)), pass: Arc::new(AtomicBool::new(false)),
                 busy: AtomicBool::new(false),
+                manual_waiting: AtomicUsize::new(0),
+                acquire: Mutex::new(()),
                 pass_slots: d.pass_slots.clone(),
                 dirty_at: Mutex::new(None),
                 quiet_until: Mutex::new(Instant::now()),

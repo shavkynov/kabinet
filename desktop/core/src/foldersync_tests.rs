@@ -1262,3 +1262,34 @@ fn both_image_folders_preserve_distinct_files_with_the_same_name() {
     let res = sb.sync().unwrap();
     assert!(res.conflicts.is_empty() && res.pulled.is_empty() && res.pushed.is_empty());
 }
+
+#[test]
+fn conflict_copy_uses_chapter_title_from_project_json_with_fallback() {
+    let s = FakeServer::new();
+    let a = tmpdir("title-a").join("p");
+    fs::create_dir_all(a.join("Главы")).unwrap();
+    fs::write(a.join("project.json"), r#"{"name":"Роман","chapters":[{"id":"aaaaaa","title":"Пролог"}]}"#).unwrap();
+    fs::write(a.join("Главы/aaaaaa.md"), "начало").unwrap();
+    let mut sa = sync_of(&a, &s, "title-a");
+    sa.export_all().unwrap();
+
+    fs::write(a.join("Главы/aaaaaa.md"), "локальная версия").unwrap();
+    s.put("Кабинет/Роман/Главы/aaaaaa.md", "облачная версия".as_bytes());
+    let res = sa.sync().unwrap();
+    assert!(res.conflicts.contains(&"Главы/aaaaaa.md".to_string()));
+    let names: Vec<String> = fs::read_dir(a.join("Конфликты")).unwrap().flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert!(names.iter().any(|n| n.contains("Пролог") && n.contains("(с другого устройства)")),
+        "в имени конфликтной копии должно быть название главы: {names:?}");
+
+    // Если в project.json нет записи для файла — fallback на stem (id)
+    fs::write(a.join("Главы/bbbbbb.md"), "без записи").unwrap();
+    sa.push(&["Главы/bbbbbb.md".to_string()]).unwrap();
+    fs::write(a.join("Главы/bbbbbb.md"), "локально").unwrap();
+    s.put("Кабинет/Роман/Главы/bbbbbb.md", "в облаке".as_bytes());
+    sa.sync().unwrap();
+    let names_after: Vec<String> = fs::read_dir(a.join("Конфликты")).unwrap().flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert!(names_after.iter().any(|n| n.contains("bbbbbb") && n.contains("(с другого устройства)")),
+        "без записи в project.json остаётся id файла: {names_after:?}");
+}

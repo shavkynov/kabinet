@@ -79,7 +79,8 @@ impl DavApi {
                 let acc = self.session(&s(a, 0))?;
                 let at = s(a, 1);
                 let at_clean = if at == "/" { String::new() } else { at.clone() };
-                Ok(json!({ "path": if at.is_empty() { "/".to_string() } else { at }, "folders": self.link.browse(&acc, &at_clean)? }))
+                let (folders, has_project) = self.link.browse_info(&acc, &at_clean)?;
+                Ok(json!({ "path": if at.is_empty() { "/".to_string() } else { at }, "folders": folders, "hasProject": has_project }))
             }
             "mkdir" => {
                 let acc = self.session(&s(a, 0))?;
@@ -100,6 +101,13 @@ impl DavApi {
             "detach" => { self.link.detach(need()?)?; Ok(json!(true)) }
             other => Err(format!("Неизвестная операция синхронизации: {}", other)),
         }
+    }
+
+    /// Проверяет, есть ли `project.json` в указанной облачной папке `root`.
+    pub fn check_openable(&self, session: &str, root: &str) -> R<bool> {
+        let mut acc = self.session(session)?;
+        acc.root = root.to_string();
+        self.link.has_openable_project(&acc)
     }
 
     /// Копия этого облачного проекта, уже лежащая на компьютере.
@@ -164,24 +172,6 @@ mod tests {
     }
 
     #[test]
-    fn local_copy_is_found_after_open() {
-        let s = FakeServer::new();
-        s.put("Кабинет/Роман/project.json", br#"{"name":"R","chapters":[]}"#);
-        let a = api(&s, &tmpdir("data"));
-        let ticket = a.yandex.test_ticket(OAUTH_USER, &oauth_pass());
-        let r = a.call("login", &[json!({ "preset": "yandex", "user": OAUTH_USER, "pass": ticket })], None).unwrap();
-        let id = r["session"].as_str().unwrap();
-        assert_eq!(a.local_copy(id, "/Кабинет/Роман").unwrap(), None);
-        let (acc, target) = a.open_target(id, "/Кабинет/Роман", &tmpdir("parent")).unwrap();
-        a.link.open_remote(&acc, &target).unwrap();
-        let found = a.local_copy(id, "/Кабинет/Роман/").unwrap().expect("копия не найдена");
-        assert_eq!(std::fs::canonicalize(found).unwrap(), std::fs::canonicalize(&target).unwrap());
-        assert_eq!(a.local_copy(id, "/Кабинет/Другой").unwrap(), None);
-        std::fs::remove_dir_all(&target).unwrap();
-        assert_eq!(a.local_copy(id, "/Кабинет/Роман").unwrap(), None, "удалённая копия не предлагается");
-    }
-
-    #[test]
     fn yandex_login_needs_a_ticket_from_the_core() {
         let a = api(&FakeServer::new(), &tmpdir("data"));
         let r = a.call("login", &[json!({ "preset": "yandex", "user": "oauth-yandex:0123456789abcdef0123456789abcdef", "pass": "выдуманный-билет" })], None);
@@ -205,5 +195,43 @@ mod tests {
         std::fs::create_dir_all(parent.join("Роман")).unwrap();
         let (_, t) = a.open_target(id, "/Кабинет/Роман", &parent).unwrap();
         assert_eq!(t, parent.join("Роман 2"));
+    }
+
+    #[test]
+    fn browse_reports_has_project_flag_and_check_openable() {
+        let s = FakeServer::new();
+        s.put("Кабинет/Роман/project.json", r#"{"name":"Роман","chapters":[]}"#.as_bytes());
+        s.put("Кабинет/Пустой/project_backup.json", b"{}");
+        let a = api(&s, &tmpdir("data"));
+        let ticket = a.yandex.test_ticket(OAUTH_USER, &oauth_pass());
+        let r = a.call("login", &[json!({ "preset": "yandex", "user": OAUTH_USER, "pass": ticket })], None).unwrap();
+        let id = r["session"].as_str().unwrap();
+
+        let parent = a.call("browse", &[json!(id), json!("/Кабинет")], None).unwrap();
+        assert_eq!(parent["hasProject"], json!(false));
+
+        let roman = a.call("browse", &[json!(id), json!("/Кабинет/Роман")], None).unwrap();
+        assert_eq!(roman["hasProject"], json!(true));
+        assert_eq!(a.check_openable(id, "/Кабинет/Роман").unwrap(), true);
+        assert_eq!(a.check_openable(id, "/Кабинет").unwrap(), false);
+        assert_eq!(a.check_openable(id, "/Кабинет/Пустой").unwrap(), false);
+    }
+
+    #[test]
+    fn local_copy_is_found_after_open() {
+        let s = FakeServer::new();
+        s.put("Кабинет/Роман/project.json", r#"{"name":"R","chapters":[]}"#.as_bytes());
+        let a = api(&s, &tmpdir("data"));
+        let ticket = a.yandex.test_ticket(OAUTH_USER, &oauth_pass());
+        let r = a.call("login", &[json!({ "preset": "yandex", "user": OAUTH_USER, "pass": ticket })], None).unwrap();
+        let id = r["session"].as_str().unwrap();
+        assert_eq!(a.local_copy(id, "/Кабинет/Роман").unwrap(), None);
+        let (acc, target) = a.open_target(id, "/Кабинет/Роман", &tmpdir("parent")).unwrap();
+        a.link.open_remote(&acc, &target).unwrap();
+        let found = a.local_copy(id, "/Кабинет/Роман/").unwrap().expect("копия не найдена");
+        assert_eq!(std::fs::canonicalize(found).unwrap(), std::fs::canonicalize(&target).unwrap());
+        assert_eq!(a.local_copy(id, "/Кабинет/Другой").unwrap(), None);
+        std::fs::remove_dir_all(&target).unwrap();
+        assert_eq!(a.local_copy(id, "/Кабинет/Роман").unwrap(), None, "удалённая копия не предлагается");
     }
 }

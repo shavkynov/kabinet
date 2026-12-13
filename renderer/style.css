@@ -2013,3 +2013,14 @@ body.challenge-mode.ch-top #paper-area { top: 54px; }
 @media (prefers-reduced-motion: reduce) {
   .bar-streak.hit, .st-bar i, .ch-prog i { animation: none; transition: none; }
 }
+
+#closeSyncBar {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 9999;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px);
+  padding: 10px 14px; border-radius: 12px;
+  background: var(--paper); color: var(--text); border: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+  font-size: 13px;
+}
+#closeSyncBar[hidden] { display: none; }
+#closeSyncBar #closeSyncSkip { flex: none; }

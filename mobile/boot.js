@@ -150,6 +150,7 @@ function buildMenu(be, hw) {
     if (min < 60) return t('{0} мин. назад', min);
     return t('{0} ч. назад', Math.floor(min / 60));
   };
+  const mob = () => (typeof window !== 'undefined' && window.kabinetMobile) || null;
   const folderMenu = () => {
     if (!host.folder) return [];
     const st = be.folderStatus();
@@ -157,8 +158,9 @@ function buildMenu(be, hw) {
       return [
         { sep: true },
         { head: t('Синхронизация между устройствами') },
-        { label: t('Открыть проект из папки синхронизации…'), run: run(() => be.call('folder:open')) },
-        { label: t('Включить синхронизацию этого проекта…'), run: run(() => be.call('folder:choose')), disabled: !has },
+        { label: t('Открыть проект из папки синхронизации…'), run: run(() => (mob()?.openSyncProject ? mob().openSyncProject() : be.call('folder:open'))) },
+        { label: t('Включить синхронизацию этого проекта…'), run: run(() => (mob()?.chooseSyncFolder ? mob().chooseSyncFolder() : be.call('folder:choose'))), disabled: !has },
+        { label: t('Конфликты синхронизации…'), run: run(() => openConflictsMenu(be)), disabled: !has },
       ];
     }
     const label = t('Синхронизация с папкой «{0}»', st.name || '');
@@ -166,10 +168,11 @@ function buildMenu(be, hw) {
       { sep: true },
       { head: label },
       { label: st.error ? t('Ошибка папки: {0}', st.error) : t('Обновлено: {0}', ago(st.lastSync)), disabled: true },
-      { label: t('Синхронизировать сейчас'), run: run(() => be.call('folder:syncNow')) },
-      { label: t('Выбрать другую папку…'), run: run(() => be.call('folder:choose')) },
-      { label: t('Больше не синхронизировать с этой папкой'), run: run(async () => { await be.call('folder:detach'); toast(t('Связь с папкой убрана. Файлы в папке остались.')); }) },
-      { label: t('Открыть другой проект из папки…'), run: run(() => be.call('folder:open')) },
+      { label: t('Синхронизировать сейчас'), run: run(() => (mob()?.syncNow ? mob().syncNow() : be.call('folder:syncNow'))) },
+      { label: t('Выбрать другую папку…'), run: run(() => (mob()?.chooseSyncFolder ? mob().chooseSyncFolder() : be.call('folder:choose'))) },
+      { label: t('Конфликты синхронизации…'), run: run(() => openConflictsMenu(be)), disabled: !has },
+      { label: t('Больше не синхронизировать с этой папкой'), run: run(async () => { await (mob()?.detachFolder ? mob().detachFolder() : be.call('folder:detach')); toast(t('Связь с папкой убрана. Файлы в папке остались.')); }) },
+      { label: t('Открыть другой проект из папки…'), run: run(() => (mob()?.openSyncProject ? mob().openSyncProject() : be.call('folder:open'))) },
     ];
   };
 
@@ -299,6 +302,28 @@ function wireContextMenu(be) {
   });
 }
 
+async function openConflictsMenu(be) {
+  const files = await be.call('conflicts:list');
+  if (!files || !files.length) {
+    toast(i18n.t('В папке «Конфликты» пока пусто.'));
+    return;
+  }
+  const pick = await chooseBox({
+    title: i18n.t('Конфликты синхронизации'),
+    message: i18n.t('Выберите сохранённую версию, чтобы добавить её в проект отдельной главой или сохранить файлом.'),
+    options: files.map((f) => ({ label: f, value: f })),
+    cancel: i18n.t('Отмена'),
+  });
+  if (!pick) return;
+  const res = await be.call('conflicts:restore', pick);
+  if (res && res.project) {
+    if (window.kabinetMobile && window.kabinetMobile.enterProject) {
+      window.kabinetMobile.enterProject(res.project);
+    }
+    toast(i18n.t('Версия добавлена отдельной главой в конец проекта.'));
+  }
+}
+
 function showFatal(err) {
   const d = document.createElement('div');
   d.style.cssText = 'padding:24px;font:16px/1.5 sans-serif;color:#b00020;white-space:pre-wrap';
@@ -355,8 +380,16 @@ function showFatal(err) {
     };
     setInterval(paintDot, 1500);
     dot.addEventListener('click', async () => {
+      const st = be.folderStatus();
+      if (st.conflict && be.hasProject()) {
+        try { await openConflictsMenu(be); } catch (e) { toast(String((e && e.message) || e)); }
+        paintDot();
+        return;
+      }
       toast(dot.dataset.text || '');
-      try { await be.call('folder:syncNow'); } catch (e) { toast(String((e && e.message) || e)); }
+      try {
+        await (window.kabinetMobile && window.kabinetMobile.syncNow ? window.kabinetMobile.syncNow() : be.call('folder:syncNow'));
+      } catch (e) { toast(String((e && e.message) || e)); }
       paintDot();
     });
 
@@ -370,10 +403,21 @@ function showFatal(err) {
     // Открытый проект мог быть связан с обычной папкой: возобновляем синхронизацию.
     if (be.folderStatus().available) be.resume().catch((e) => console.error('folder resume:', e));
 
-    // Всё, что ещё не записано, уходит на диск при любом уходе из приложения.
-    const save = () => { fs.flush(); try { be.flushFolder(); } catch { /* папка не подключена */ } };
-    window.addEventListener('pagehide', save);
-    window.addEventListener('beforeunload', save);
+    // Всё, что ещё не записано, уходит на диск и в облако при любом уходе из приложения.
+    let bgSaving = null;
+    const save = () => {
+      if (bgSaving) return bgSaving;
+      bgSaving = (async () => {
+        if (typeof window.kabinetFlushAll === 'function') {
+          try { await window.kabinetFlushAll(); } catch { /* сохранится позже */ }
+        }
+        try { await fs.flush(); } catch { /* сохранится позже */ }
+        try { await be.flushFolder(); } catch { /* папка не подключена */ }
+      })().finally(() => { bgSaving = null; });
+      return bgSaving;
+    };
+    window.addEventListener('pagehide', () => { save(); });
+    window.addEventListener('beforeunload', () => { fs.flush(); save(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); be.autoBackup(); } });
     setInterval(() => be.autoBackup(), 20 * 60 * 1000);
 

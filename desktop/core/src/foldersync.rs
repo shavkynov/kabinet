@@ -364,6 +364,34 @@ pub struct FolderSync<T: Remote> {
 
 fn label_of(rel: &str) -> String { if rel.contains('/') { stem(rel) } else { rel.to_string() } }
 
+/// Человекочитаемое имя элемента для папки «Конфликты» по локальному `project.json`,
+/// если это глава, карточка или заметка; иначе возвращается имя файла без расширения.
+fn label_for_in(dir: &Path, rel: &str) -> String {
+    let fallback = label_of(rel);
+    let Some((folder, file)) = rel.split_once('/') else { return fallback };
+    let list_key = match folder {
+        "Главы" => "chapters",
+        "Персонажи" => "characters",
+        "Места" => "places",
+        "Предметы" => "items",
+        "Заметки" => "notes",
+        _ => return fallback,
+    };
+    let id = stem(file);
+    if id.is_empty() { return fallback; }
+    let Ok(raw) = fs::read_to_string(dir.join("project.json")) else { return fallback };
+    let Ok(meta) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) else { return fallback };
+    let Some(items) = meta.get(list_key).and_then(|v| v.as_array()) else { return fallback };
+    for it in items {
+        if it.get("id").and_then(|v| v.as_str()) == Some(id.as_str()) {
+            if let Some(title) = it.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                return title.to_string();
+            }
+        }
+    }
+    fallback
+}
+
 impl<T: Remote> FolderSync<T> {
     pub fn new(dir: &Path, remote: T, state_file: Option<PathBuf>) -> R<Self> {
         let mut s = FolderSync { dir: dir.to_path_buf(), remote, state_file, state: BTreeMap::new(), cache: HashMap::new(), cancel: None, progress: None };
@@ -533,7 +561,8 @@ impl<T: Remote> FolderSync<T> {
         if let Some(b) = &fresh {
             let h = hash_bytes(b);
             if Some(h.as_str()) != expect && h != hash_bytes(data) {
-                self.keep_foreign(rel, b, &label_of(rel))?;
+                let label = label_for_in(&self.dir, rel);
+                self.keep_foreign(rel, b, &label)?;
                 if !res.conflicts.contains(&rel.to_string()) { res.conflicts.push(rel.to_string()); }
             }
         }
@@ -553,7 +582,8 @@ impl<T: Remote> FolderSync<T> {
                     if fresh.is_none() {
                         if let Some(b) = self.remote.read(rel)? {
                             if hash_bytes(&b) != hash_bytes(data) {
-                                self.keep_foreign(rel, &b, &label_of(rel))?;
+                                let label = label_for_in(&self.dir, rel);
+                                self.keep_foreign(rel, &b, &label)?;
                                 if !res.conflicts.contains(&rel.to_string()) { res.conflicts.push(rel.to_string()); }
                             }
                         }
@@ -620,7 +650,8 @@ impl<T: Remote> FolderSync<T> {
             let foreign = self.remote_bytes(&mut e, rel);
             remote.insert(rel.clone(), e);
             let foreign = foreign?;
-            self.keep_foreign(rel, &foreign, &label_of(rel))?;
+            let label = label_for_in(&self.dir, rel);
+            self.keep_foreign(rel, &foreign, &label)?;
             // Чтение, слияние и запись под общим замком: сохранение не вклинится между чтением и записью
             // и не будет затёрто результатом, посчитанным по старой версии. Сети под замком нет.
             let with_words = {
@@ -805,7 +836,8 @@ impl<T: Remote> FolderSync<T> {
             if local.contains_key(rel) || rel.starts_with(&format!("{}/", CONFLICT_DIR)) { continue; }
             let bytes = e.bytes.as_deref().unwrap_or(&[]);
             // Другая версия под тем же именем (та же секунда) не затирается: берём имя с SHA-256, иначе останавливаемся.
-            let name = conflict_names(&now_local(), &label_of(rel), "было в папке", &extname(rel), bytes).into_iter()
+            let label = label_for_in(&self.dir, rel);
+            let name = conflict_names(&now_local(), &label, "было в папке", &extname(rel), bytes).into_iter()
                 .find(|n| !matches!(self.remote.read(&format!("{}/{}", CONFLICT_DIR, n)), Ok(Some(b)) if b.as_slice() != bytes))
                 .ok_or_else(|| "Копия в «Конфликты» уже существует и была изменена. Замена остановлена, чтобы не затереть её.".to_string())?;
             self.remote.mkdir(CONFLICT_DIR)?;
@@ -833,7 +865,8 @@ impl<T: Remote> FolderSync<T> {
             if differs { keep.push((rel.clone(), self.read_local(rel)?)); }
         }
         for (rel, bytes) in &keep {
-            self.keep(rel, bytes, &label_of(rel), "было на этом устройстве")?;
+            let label = label_for_in(&self.dir, rel);
+            self.keep(rel, bytes, &label, "было на этом устройстве")?;
         }
         // Пока шли сетевые чтения, в проект могли сохранить текст. Не перезаписываем его вслепую.
         let after = walk_local(&self.dir)?;

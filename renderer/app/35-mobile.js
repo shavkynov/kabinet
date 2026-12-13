@@ -201,15 +201,33 @@ function wireMobile() {
   }, true);
 
   wireMobileKeys();
-  document.addEventListener('visibilitychange', async () => { // уход в фон: дописываем главу и сразу выгружаем в папку
-    if (!document.hidden) return;
-    try { await flush(); } catch { /* сохранится позже */ }
-    try { await window.kabinetBackend.flushFolder(); } catch { /* папка не подключена */ }
-  });
   window.addEventListener('resize', applyMobileLayout);
   window.addEventListener('orientationchange', applyMobileLayout);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { updateTwPad(); if (twOn()) recenterNow(); });
   applyMobileLayout();
-  window.kabinetMobile = { back: mobileBack };
+  window.kabinetMobile = {
+    back: mobileBack,
+    enterProject: (proj) => { if (proj) enterProject(proj); },
+    openSyncProject: async () => {
+      if (!(await flush())) return null;
+      const proj = await window.kabinetBackend.call('folder:open');
+      if (proj) enterProject(proj);
+      return proj;
+    },
+    chooseSyncFolder: async () => {
+      if (!(await flush())) return null;
+      const proj = await window.kabinetBackend.call('folder:choose');
+      if (proj) enterProject(proj);
+      return proj;
+    },
+    syncNow: async () => {
+      if (!(await flush())) return null;
+      return window.kabinetBackend.call('folder:syncNow');
+    },
+    detachFolder: async () => {
+      if (!(await flush())) return false;
+      return window.kabinetBackend.call('folder:detach');
+    },
+  };
   requestAnimationFrame(() => requestAnimationFrame(() => b.classList.add('m-ready')));
 }

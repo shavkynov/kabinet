@@ -28,7 +28,11 @@ async function restoreFromTrash(tid) {
 }
 
 async function purgeFromTrash(tid) {
-  if (!tid || !trashEntry(tid) || busy) return;
+  const entry = trashEntry(tid);
+  if (!tid || !entry || busy) return;
+  if (typeof askConfirm === 'function' && !(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'))) {
+    if (!(await askConfirm(t('Удалить «{0}» навсегда? Это нельзя отменить.', entry.title), t('Удалить навсегда')))) return;
+  }
   busy = true;
   try {
     const updated = await api.purgeTrash(tid);
@@ -45,6 +49,9 @@ async function purgeFromTrash(tid) {
 
 async function emptyTrashAll() {
   if (busy || !project || !(project.trash || []).length) return;
+  if (typeof askConfirm === 'function' && !(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'))) {
+    if (!(await askConfirm(t('Очистить корзину? Всё, что в ней лежит, будет удалено навсегда. Это нельзя отменить.'), t('Очистить')))) return;
+  }
   busy = true;
   try {
     const updated = await api.emptyTrash();

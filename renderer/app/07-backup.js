@@ -10,3 +10,17 @@ async function backupNow() {
   }
 }
 
+async function restoreBackupNow() {
+  if (!project || typeof api.restoreBackupInteractive !== 'function') return;
+  try {
+    if (!(await flush())) return;
+    const files = await api.restoreBackupInteractive();
+    if (!files) return;
+    const fresh = await api.reloadProject();
+    if (fresh) enterProject(fresh);
+    setStatus('ok', t('Проект восстановлен из резервной копии'));
+  } catch (err) {
+    showError(err.message);
+  }
+}
+

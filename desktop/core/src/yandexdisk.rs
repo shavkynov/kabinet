@@ -303,14 +303,21 @@ impl<H: Http + 'static> Folder for YandexDisk<H> {
     fn ensure_root(&mut self) -> R<()> { Ok(self.ensure("")?) }
 }
 
-/// Папки Диска для выбора: (имя, путь от корня Диска) внутри `at`.
-pub fn browse_folders<H: Http + 'static>(http: H, pass: &str, at: &str) -> R<Vec<(String, String)>> {
+/// Папки Диска для выбора: (имя, путь от корня Диска) внутри `at` и флаг наличия `project.json`.
+pub fn browse_folder_info<H: Http + 'static>(http: H, pass: &str, at: &str) -> R<(Vec<(String, String)>, bool)> {
     let mut disk = YandexDisk::new(http, pass, at)?;
     let base: Vec<String> = at.split('/').filter(|x| !x.is_empty()).map(String::from).collect();
-    let mut out: Vec<(String, String)> = disk.list("")?.into_iter().filter(|x| x.dir && !x.name.starts_with('.'))
+    let items = disk.list("")?;
+    let has_project = items.iter().any(|x| !x.dir && x.name == "project.json");
+    let mut out: Vec<(String, String)> = items.into_iter().filter(|x| x.dir && !x.name.starts_with('.'))
         .map(|x| { let mut p = base.clone(); p.push(x.name.clone()); (x.name, format!("/{}", p.join("/"))) }).collect();
     out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-    Ok(out)
+    Ok((out, has_project))
+}
+
+/// Папки Диска для выбора: (имя, путь от корня Диска) внутри `at`.
+pub fn browse_folders<H: Http + 'static>(http: H, pass: &str, at: &str) -> R<Vec<(String, String)>> {
+    browse_folder_info(http, pass, at).map(|(folders, _)| folders)
 }
 
 #[cfg(test)]

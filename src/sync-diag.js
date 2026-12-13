@@ -34,6 +34,7 @@ function wrapAdapter(adapter, current, clock = Date.now) {
         const run = current();
         const started = clock();
         if (run && run.name === 'importAll' && prop === 'read') run.phase = 'download';
+        if (run && (run.name === 'exportAll' || run.name === 'replaceAll') && prop === 'write') run.phase = 'upload';
         try {
           const out = await value.apply(target, args);
           if (run && prop === 'list' && Array.isArray(out)) {
@@ -46,6 +47,7 @@ function wrapAdapter(adapter, current, clock = Date.now) {
             }
           }
           if (run && run.name === 'importAll' && prop === 'read' && out != null) run.completed += 1;
+          if (run && (run.name === 'exportAll' || run.name === 'replaceAll') && prop === 'write') run.completed += 1;
           return out;
         } finally {
           if (run) {
@@ -132,6 +134,11 @@ function importProgress() {
   return run ? { phase: run.phase, total: run.importTotal, completed: run.completed } : null;
 }
 
+function exportProgress() {
+  const run = [...runs].reverse().find((r) => (r.name === 'exportAll' || r.name === 'replaceAll') && !r.done);
+  return run ? { phase: run.phase, total: run.importTotal, completed: run.completed } : null;
+}
+
 // Немодальная панель видна автоматически во время импорта, не забирает фокус и не блокирует мастер.
 function mountImportProgress(doc, { setTimer = setInterval, clearTimer = clearInterval } = {}) {
   const t = require('./i18n').t;
@@ -149,15 +156,23 @@ function mountImportProgress(doc, { setTimer = setInterval, clearTimer = clearIn
   banner.append(title, detail, bar);
   const paint = () => {
     const state = importProgress();
-    banner.hidden = !state;
-    if (!state) return;
-    title.textContent = t('Открыть проект из облака');
-    const downloading = state.phase === 'download';
-    detail.textContent = downloading ? `${t('Идёт синхронизация…')} ${state.completed} / ${state.total}` : t('Проверяю…');
-    bar.hidden = !downloading || state.total === 0;
-    bar.max = Math.max(1, state.total);
-    bar.value = Math.min(state.completed, state.total);
-    bar.setAttribute('aria-label', t('Идёт синхронизация…'));
+    const up = state ? null : exportProgress();
+    const active = state || up;
+    banner.hidden = !active;
+    if (!active) return;
+    if (state) {
+      title.textContent = t('Открыть проект из облака');
+      const downloading = state.phase === 'download';
+      detail.textContent = downloading ? `${t('Идёт синхронизация…')} ${state.completed} / ${state.total}` : t('Проверяю…');
+      bar.hidden = !downloading || state.total === 0;
+      bar.max = Math.max(1, state.total);
+      bar.value = Math.min(state.completed, state.total);
+      bar.setAttribute('aria-label', t('Идёт синхронизация…'));
+    } else {
+      title.textContent = t('Выгрузка проекта в облако');
+      detail.textContent = up.completed > 0 ? `${t('Идёт синхронизация…')} (${up.completed})` : t('Идёт синхронизация…');
+      bar.hidden = true;
+    }
   };
   const attach = () => { doc.body.append(banner); paint(); };
   if (doc.body) attach(); else doc.addEventListener('DOMContentLoaded', attach, { once: true });
@@ -220,4 +235,4 @@ function install({ folder, file, overlay, doc, win, diagnostics = true } = {}) {
   return installed;
 }
 
-module.exports = { install, report, recent, reset, startRun, wrapAdapter, instrumentFolder, describeRun, importProgress, mountImportProgress };
+module.exports = { install, report, recent, reset, startRun, wrapAdapter, instrumentFolder, describeRun, importProgress, exportProgress, mountImportProgress };

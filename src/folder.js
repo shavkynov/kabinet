@@ -212,7 +212,29 @@ function createFolderSync(dir, adapter, { stateFile, now = () => new Date() } = 
     try { return hashBytes(readLocal(rel)); } catch { return undefined; }
   };
 
-  const labelOf = (rel) => (rel.includes('/') ? path.basename(rel, path.extname(rel)) : rel);
+  const LABEL_LISTS = {
+    'Главы': 'chapters',
+    'Персонажи': 'characters',
+    'Места': 'places',
+    'Предметы': 'items',
+    'Заметки': 'notes',
+  };
+  const labelOf = (rel) => {
+    const fallback = rel.includes('/') ? path.basename(rel, path.extname(rel)) : rel;
+    const parts = String(rel).split('/');
+    if (parts.length !== 2 || !LABEL_LISTS[parts[0]]) return fallback;
+    const id = path.basename(parts[1], path.extname(parts[1]));
+    if (!id) return fallback;
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8').replace(/^\uFEFF/, ''));
+      const list = meta && meta[LABEL_LISTS[parts[0]]];
+      if (Array.isArray(list)) {
+        const hit = list.find((it) => it && it.id === id && typeof it.title === 'string' && it.title.trim());
+        if (hit) return hit.title.trim();
+      }
+    } catch { /* fallback на имя файла */ }
+    return fallback;
+  };
 
   /**
    * Складывает версию в «Конфликты»: у нас обязательно (это то, что нельзя потерять), в папке по возможности.
@@ -418,10 +440,8 @@ function createFolderSync(dir, adapter, { stateFile, now = () => new Date() } = 
       sigCache.delete(rel);
       const remote = new Map();
       const local = new Map();
-      try {
-        const bytes = await adapter.read(rel);
-        if (bytes) remote.set(rel, { hash: hashBytes(bytes), bytes });
-      } catch (err) { console.error('folder read:', err); continue; }
+      const bytes = await adapter.read(rel);
+      if (bytes) remote.set(rel, { hash: hashBytes(bytes), bytes });
       const l = localHash(rel);
       if (l !== undefined) local.set(rel, l);
       await settle(rel, remote, local, res);

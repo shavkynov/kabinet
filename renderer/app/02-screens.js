@@ -150,6 +150,22 @@ async function renameProjectTo(name) {
       const t = readToday();
       if (t.by[old] != null) { t.by[proj.name] = (Number(t.by[proj.name]) || 0) + Number(t.by[old]); delete t.by[old]; localStorage.setItem('kabinet.today', JSON.stringify(t)); }
     } catch { /* счётчик начнётся заново */ }
+    try {
+      const k = 'kabinet.noteGroupCollapsed';
+      const ng = JSON.parse(localStorage.getItem(k) || '{}');
+      if (ng && typeof ng === 'object') {
+        const oldPre = `${old}::`;
+        let moved = false;
+        for (const key of Object.keys(ng)) {
+          if (key.startsWith(oldPre)) {
+            ng[`${proj.name}::${key.slice(oldPre.length)}`] = ng[key];
+            delete ng[key];
+            moved = true;
+          }
+        }
+        if (moved) localStorage.setItem(k, JSON.stringify(ng));
+      }
+    } catch { /* ignore */ }
     if (typeof renameTrackedProject === 'function' && typeof wordTracker !== 'undefined') renameTrackedProject(wordTracker, old, proj.name);
     project = proj;
     $('#projectName').textContent = proj.name;

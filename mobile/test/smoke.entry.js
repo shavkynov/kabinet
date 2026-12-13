@@ -143,11 +143,57 @@ const host = {
       };
     },
   };
+  let failRead = false;
+  let failWriteUri = null;
+  const baseAdapter = host.folder.adapter;
+  host.folder.adapter = (uri) => {
+    const inner = baseAdapter(uri);
+    return {
+      ...inner,
+      async read(p) { if (failRead) throw new Error('Нет связи с Яндекс Диском.'); return inner.read(p); },
+      async write(p, d) { if (uri === failWriteUri) throw new Error('Сбой первой выгрузки'); return inner.write(p, d); },
+    };
+  };
   await be2.call('folder:choose'); // папка пуста → проект выгружается целиком
   assert.ok(nodes.has('project.json'), 'project.json ушёл в папку');
   assert.equal(be2.folderStatus().linked, true);
+  assert.ok(be2.folderStatus().lastSync > 0, 'после первой выгрузки lastSync обновлён');
   const chapterRel = [...nodes.keys()].find((k) => k.startsWith('Главы/'));
   assert.ok(chapterRel, 'глава ушла в папку');
+
+  // ошибка сети при flushFolder сохраняет очередь и статус ошибки, а после возврата сети доставляет правку
+  const chapterIdPre = chapterRel.slice('Главы/'.length, -3);
+  failRead = true;
+  await be2.api.writeChapter(chapterIdPre, 'Правка перед фоном.\n');
+  await be2.flushFolder();
+  assert.match(be2.folderStatus().error, /Нет связи/);
+  assert.notEqual(Buffer.from(nodes.get(chapterRel)).toString('utf8'), 'Правка перед фоном.\n');
+  failRead = false;
+  await be2.flushFolder();
+  assert.equal(be2.folderStatus().error, '');
+  assert.equal(Buffer.from(nodes.get(chapterRel)).toString('utf8'), 'Правка перед фоном.\n');
+
+  // смена проекта через createProject выгружает накопленные правки и снимает kabinet.lock
+  await be2.api.writeChapter(chapterIdPre, 'Правка перед сменой.\n');
+  const tmpSwitched = await be2.api.createProject('Промежуточный', 'novel');
+  assert.equal(tmpSwitched.name, 'Промежуточный');
+  assert.equal(Buffer.from(nodes.get(chapterRel)).toString('utf8'), 'Правка перед сменой.\n', 'смена проекта выгрузила правку');
+  assert.ok(!nodes.has('kabinet.lock'), 'смена проекта сняла kabinet.lock');
+  await be2.api.openRecent((await be2.api.listRecents()).find((r) => r.name === 'Мой роман').path);
+
+  // сбой первой выгрузки в folder:choose фиксирует ошибку в folderStatus()
+  const URI_FAIL = 'content://fake/fail-init';
+  host.folder.choose = async () => ({ uri: URI_FAIL, name: 'Облако-сбой' });
+  failWriteUri = URI_FAIL;
+  const failProj = await be2.api.createProject('Сбой выгрузки', 'novel');
+  await assert.rejects(() => be2.call('folder:choose'), /Сбой первой выгрузки/);
+  assert.match(be2.folderStatus().error, /Сбой первой выгрузки/);
+  await be2.api.closeProject();
+  host.folder.choose = async () => ({ uri: URI, name: 'Яндекс.Диск' });
+  failWriteUri = null;
+  host.folder.adapter = baseAdapter;
+  await be2.api.openRecent((await be2.api.listRecents()).find((r) => r.name === 'Мой роман').path);
+  assert.ok(failProj);
 
   // правка с другого устройства приходит в открытые списки
   const incoming = [];
@@ -155,14 +201,20 @@ const host = {
   nodes.set(chapterRel, new Uint8Array(Buffer.from('Правка с компьютера.\n')));
   await be2.call('folder:syncNow');
   assert.ok(incoming.includes(chapterRel), 'о пришедшей правке сообщено интерфейсу');
-
-  // спорная правка: своя остаётся, чужая уходит в «Конфликты»
   const chapterId = chapterRel.slice('Главы/'.length, -3);
+  assert.equal(await be2.api.readChapter(chapterId), 'Правка с компьютера.\n');
+
+  // спорная правка: своя остаётся, чужая уходит в «Конфликты», и на телефоне её можно вернуть главой
   await be2.api.writeChapter(chapterId, 'Своя правка.\n');
   nodes.set(chapterRel, new Uint8Array(Buffer.from('Чужая правка.\n')));
   await be2.call('folder:syncNow');
   assert.match(await be2.api.readChapter(chapterId), /Своя правка/);
   assert.ok([...nodes.keys()].some((k) => k.startsWith('Конфликты/')), 'чужая версия видна и в папке');
+  const conflictsList = await be2.call('conflicts:list');
+  assert.ok(conflictsList.length >= 1, 'список конфликтов доступен на телефоне');
+  const restoredConflict = await be2.call('conflicts:restore', conflictsList[0]);
+  assert.equal(restoredConflict.kind, 'chapter');
+  assert.match(await be2.api.readChapter(restoredConflict.id), /Чужая правка/);
 
   // обрыв связи: ошибка видна, правка не теряется, после возвращения сети синхронизация восстанавливается сама
   let offline = true;

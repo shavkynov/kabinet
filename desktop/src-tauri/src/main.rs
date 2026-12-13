@@ -226,7 +226,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
     let about = it("app:about", "О программе «Кабинет»", None)?;
     let backups = SubmenuBuilder::new(app, &mt("Резервные копии"))
         .item(&it("ui:backupNow", "Сделать копию сейчас", None)?)
-        .item(&it("backup:restore", "Восстановить из копии…", None)?)
+        .item(&it("ui:restoreBackup", "Восстановить из копии…", None)?)
         .item(&it("backup:info", "Где хранятся копии…", None)?)
         .item(&it("ui:openBackups", "Открыть папку копий", None)?)
         .build()?;
@@ -385,7 +385,9 @@ async fn restore_interactive(app: &tauri::AppHandle, dir: PathBuf, dav: Arc<DavA
     let d = dir.clone();
     let result = tauri::async_runtime::spawn_blocking(move || backup::restore_backup(&d, &root, &name)).await.map_err(|e| e.to_string())?;
     switch_sync(&dav, Some(dir)).await;
-    Ok(Some(result?))
+    let files = result?;
+    let _ = app.emit("sync:changed", &files);
+    Ok(Some(files))
 }
 
 #[derive(Default)]
@@ -450,8 +452,34 @@ async fn open_at(app: &tauri::AppHandle, state: &State<'_, AppState>, dav: &Arc<
     Ok(proj)
 }
 
-async fn pick_folder(title: &str) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new().set_title(title).pick_folder().await.map(|h| h.path().to_path_buf())
+fn existing_dir_or_parent(p: &Path) -> Option<PathBuf> {
+    if p.is_dir() { return Some(p.to_path_buf()); }
+    p.parent().filter(|parent| parent.is_dir()).map(|parent| parent.to_path_buf())
+}
+
+fn default_projects_parent(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(rf) = recents_file(app) {
+        if let Some(arr) = store::recents_list(&rf).as_array() {
+            for it in arr {
+                if let Some(parent) = it["path"].as_str().and_then(|p| Path::new(p).parent()).filter(|p| p.is_dir()) {
+                    return Ok(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    if let Ok(doc) = app.path().document_dir().or_else(|_| app.path().home_dir()) {
+        return Ok(doc.join("Кабинет"));
+    }
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(data.join("Проекты"))
+}
+
+async fn pick_folder(title: &str, start_dir: Option<&Path>) -> Option<PathBuf> {
+    let mut dlg = rfd::AsyncFileDialog::new().set_title(title);
+    if let Some(dir) = start_dir.and_then(existing_dir_or_parent) {
+        dlg = dlg.set_directory(dir);
+    }
+    dlg.pick_folder().await.map(|h| h.path().to_path_buf())
 }
 
 #[tauri::command]
@@ -687,7 +715,8 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
         "project:create" => {
             let name = arg_str(a, 0)?;
             let folder = store::safe_folder_name(&name)?;
-            let Some(parent) = pick_folder("Где создать проект?").await else { return Ok(Value::Null) };
+            let start = default_projects_parent(&app).ok();
+            let Some(parent) = pick_folder("Где создать проект?", start.as_deref()).await else { return Ok(Value::Null) };
             let dir = parent.join(folder);
             let proj = store::create_project(&dir, &name, arg_opt_str(a, 1).as_deref())?;
             push_then_switch(&dav, None).await;
@@ -696,7 +725,8 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             Ok(proj)
         }
         "project:openDialog" => {
-            let Some(dir) = pick_folder("Открыть проект: выберите папку, в которой лежит project.json").await else { return Ok(Value::Null) };
+            let start = default_projects_parent(&app).ok();
+            let Some(dir) = pick_folder("Открыть проект: выберите папку, в которой лежит project.json", start.as_deref()).await else { return Ok(Value::Null) };
             open_at(&app, &state, &dav, &dir).await
         }
         "project:openRecent" => {
@@ -891,37 +921,78 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             tauri::async_runtime::spawn_blocking(move || y.run(&|u| { open_url(u); true })).await.map_err(|e| e.to_string())?
         }
         "dav:yandexCancel" => { dav.yandex.cancel(); Ok(json!(true)) }
+        "dav:defaultTarget" => {
+            let (session, root) = (arg_str(a, 0)?, arg_str(a, 1)?);
+            if let Some(dir) = dav.local_copy(&session, &root)? {
+                let parent = dir.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                return Ok(json!({ "parent": parent, "target": dir.to_string_lossy(), "existing": true }));
+            }
+            let parent = default_projects_parent(&app)?;
+            let (_, target) = dav.open_target(&session, &root, &parent)?;
+            Ok(json!({ "parent": parent.to_string_lossy(), "target": target.to_string_lossy(), "existing": false }))
+        }
+        "dav:openConflicts" => {
+            let dir = current_dir(&state)?;
+            let f = dir.join("Конфликты");
+            let _ = std::fs::create_dir_all(&f);
+            open_path(&f);
+            Ok(json!(true))
+        }
         "dav:open" => {
             let (session, root) = (arg_str(a, 0)?, arg_str(a, 1)?);
-            // Проект уже скачан на этот компьютер: открываем ту же копию, а не создаём «Имя 2».
-            if let Some(dir) = dav.local_copy(&session, &root)? {
-                return open_at(&app, &state, &dav, &dir).await;
-            }
-            // Место не спрашиваем: копия ложится в «Документы/Кабинет».
-            // Диалог выбора папки здесь принимали за требование открыть проект, которого на компьютере нет.
-            let parent = match app.path().document_dir() {
-                Ok(docs) => docs.join("Кабинет"),
-                Err(e) => {
-                    applog::warn(format!("нет папки «Документы»: {}", e));
-                    let Some(p) = pick_folder("Где сохранить копию проекта на этом компьютере?").await else { return Ok(Value::Null) };
-                    p
+            let pick_custom = a.get(2).and_then(|v| v.as_bool()).unwrap_or(false);
+            let target = if pick_custom {
+                let d_check = dav.clone();
+                let (s_check, r_check) = (session.clone(), root.clone());
+                let has = tauri::async_runtime::spawn_blocking(move || d_check.check_openable(&s_check, &r_check))
+                    .await.map_err(|e| e.to_string())?;
+                match has {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        let msg = format!(
+                            "В облачной папке «{}» нет файла project.json, поэтому проект не открыт. Либо выбрана не сама папка проекта (нужна «Кабинет/Название», а не «Кабинет»), либо проект с телефона ещё не выгружен полностью: откройте его на телефоне, дождитесь синхронизации и повторите.",
+                            root
+                        );
+                        applog::warn(format!("открытие из облака «{}»: {}", root, msg));
+                        return Err(msg);
+                    }
+                    Err(e) => {
+                        let msg = format!("Не удалось прочитать облачную папку «{}»: {}", root, e);
+                        applog::warn(format!("открытие из облака «{}»: {}", root, msg));
+                        return Err(msg);
+                    }
                 }
+                let start = default_projects_parent(&app).ok();
+                let Some(parent) = pick_folder("Куда сохранить копию проекта? Выберите существующую папку на этом компьютере", start.as_deref()).await else { return Ok(Value::Null) };
+                let (acc, target) = dav.open_target(&session, &root, &parent)?;
+                // Текущий проект остаётся открытым, пока копия из облака не готова: при ошибке ничего не теряется.
+                let d = dav.clone();
+                let t = target.clone();
+                if let Err(e) = tauri::async_runtime::spawn_blocking(move || d.link.open_remote(&acc, &t)).await.map_err(|e| e.to_string())? {
+                    applog::warn(format!("открытие из облака «{}» в «{}»: {}", root, target.display(), e));
+                    return Err(e);
+                }
+                target
+            } else {
+                // Проект уже скачан на этот компьютер: открываем ту же копию, а не создаём «Имя 2».
+                if let Some(dir) = dav.local_copy(&session, &root)? {
+                    return open_at(&app, &state, &dav, &dir).await;
+                }
+                let parent = default_projects_parent(&app)?;
+                let parent_existed = parent.exists();
+                std::fs::create_dir_all(&parent).map_err(|e| format!("Не удалось создать папку для проектов «{}»: {}", parent.display(), e))?;
+                let (acc, target) = dav.open_target(&session, &root, &parent)?;
+                // Текущий проект остаётся открытым, пока копия из облака не готова: при ошибке ничего не теряется.
+                let d = dav.clone();
+                let t = target.clone();
+                if let Err(e) = tauri::async_runtime::spawn_blocking(move || d.link.open_remote(&acc, &t)).await.map_err(|e| e.to_string())? {
+                    if !parent_existed { let _ = std::fs::remove_dir(&parent); }
+                    applog::warn(format!("открытие из облака «{}» в «{}»: {}", root, target.display(), e));
+                    return Err(e);
+                }
+                target
             };
-            std::fs::create_dir_all(&parent).map_err(|e| format!("Не удалось создать папку «{}»: {}", parent.display(), e))?;
-            let (acc, target) = dav.open_target(&session, &root, &parent)?;
-            // Текущий проект остаётся открытым, пока копия из облака не готова: при ошибке ничего не теряется.
-            let d = dav.clone();
-            let t = target.clone();
-            if let Err(e) = tauri::async_runtime::spawn_blocking(move || d.link.open_remote(&acc, &t)).await.map_err(|e| e.to_string())? {
-                applog::warn(format!("открытие из облака «{}» в «{}»: {}", root, target.display(), e));
-                return Err(e);
-            }
-            let proj = open_at(&app, &state, &dav, &target).await?;
-            rfd::AsyncMessageDialog::new()
-                .set_title("Проект открыт")
-                .set_description(format!("Копия проекта сохранена на этом компьютере:\n{}", target.display()))
-                .show().await;
-            Ok(proj)
+            open_at(&app, &state, &dav, &target).await
         }
         "dav:info" => {
             let dir = state.current.lock().ok().and_then(|g| g.clone());

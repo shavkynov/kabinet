@@ -25,13 +25,27 @@ const { createCloseCoordinator } = require('./close-coordinator');
       window.alert('Закрытие отменено: изменения не сохранены. Окно и текст оставлены открытыми. ' + (error && error.message || String(error)));
     },
     lock: () => {
+      if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+        const nodes = [...document.querySelectorAll('#start, #workspace, dialog[open]')];
+        if (nodes.length) {
+          const previous = nodes.map((el) => ({ el, inert: el.inert }));
+          for (const el of nodes) el.inert = true;
+          return { nodes: previous };
+        }
+      }
       const body = document.body;
       const previous = { body, inert: body && body.inert };
       if (body) body.inert = true;
       return previous;
     },
     unlock: (previous) => {
-      if (previous && previous.body) previous.body.inert = previous.inert;
+      if (previous && Array.isArray(previous.nodes)) {
+        for (const item of previous.nodes) {
+          if (item && item.el) item.el.inert = item.inert;
+        }
+      } else if (previous && previous.body) {
+        previous.body.inert = previous.inert;
+      }
       for (const notify of deferredEvents.splice(0)) Promise.resolve().then(notify).catch(console.error);
     },
   });
@@ -50,7 +64,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
         const [op, kind, id] = JSON.parse(key);
         return op === 'item:write' && kind === args[0] && id === args[1];
       });
-      if (result && ['project:create', 'project:openDialog', 'project:openRecent', 'project:close'].includes(channel)) closeGuard.forget();
+      if (result && ['project:create', 'project:openDialog', 'project:openRecent', 'project:close', 'dav:open'].includes(channel)) closeGuard.forget();
       return result;
     });
   }

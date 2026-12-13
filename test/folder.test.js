@@ -315,3 +315,23 @@ test('картинки из папки «Картинки» синхронизи
   assert.ok(pulled.pulled.includes('Картинки/map.jpg'));
   assert.ok(fs.existsSync(path.join(b, 'Картинки', 'map.jpg')));
 });
+
+test('sync.push пробрасывает сетевую ошибку чтения вместо молчаливого пропуска', async () => {
+  const a = tmp('push-err');
+  const proj = make(a);
+  const id = proj.chapters[0].id;
+  project.writeChapter(a, id, 'Текст до сбоя.');
+  const ext = fakeFolder();
+  const sync = folder.createFolderSync(a, ext, { stateFile: path.join(a, '..', 'push-err.json') });
+  await sync.exportAll();
+
+  project.writeChapter(a, id, 'Неотправленная правка.');
+  const origRead = ext.read;
+  ext.read = async () => { throw new Error('Нет связи с Яндекс Диском.'); };
+  await assert.rejects(() => sync.push([`Главы/${id}.md`]), /Нет связи с Яндекс Диском/);
+
+  ext.read = origRead;
+  const res = await sync.push([`Главы/${id}.md`]);
+  assert.ok(res.pushed.includes(`Главы/${id}.md`));
+  assert.equal(utf8(ext.nodes.get(`Главы/${id}.md`)), 'Неотправленная правка.');
+});

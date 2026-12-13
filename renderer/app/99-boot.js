@@ -94,6 +94,7 @@ function init() {
   if (api.onOpenFeedback) api.onOpenFeedback(() => { if (typeof isChallengeActive === 'function' && isChallengeActive()) return; closePanels(); openFeedback(); });
   api.onOpenTemplates(() => { if (project && !(typeof isChallengeActive === 'function' && isChallengeActive())) { closePanels(); openTemplates('character'); } });
   api.onBackupNow(() => { if (project) backupNow(); });
+  if (api.onRestoreBackup) api.onRestoreBackup(() => { if (project && !(typeof isChallengeActive === 'function' && isChallengeActive())) restoreBackupNow(); });
   api.onOpenBackups(() => {
     if (project) api.openBackupFolder().catch((err) => showError(err.message));
   });

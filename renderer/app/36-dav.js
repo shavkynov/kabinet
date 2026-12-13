@@ -63,6 +63,9 @@ async function davHome() {
     nodes.push(status);
     if (st.conflict) nodes.push(davEl('p', 'hint', t('Был конфликт: чужая версия текста лежит в папке «Конфликты» проекта.')));
     nodes.push(davEl('p', 'hint', t('Правки уходят в облако сами через несколько секунд после изменения. Чужие подтягиваются раз в полминуты.')));
+    if (st.conflict && !(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'))) {
+      actions.append(davBtn(t('Открыть папку «Конфликты»'), () => api.dav('openConflicts').catch((e) => showError(e.message))));
+    }
     actions.append(
       davBtn(t('Как это работает'), () => api.dav('info').catch((e) => showError(e.message))),
       davBtn(t('Отключить'), async () => {
@@ -80,6 +83,9 @@ async function davHome() {
       ? t('Проект лежит только на этом компьютере. Его копию можно хранить в облаке (Яндекс Диск, Mail.ru, Nextcloud и другие) и открывать на телефоне и других компьютерах.')
       : t('Проект, который лежит в облаке, можно открыть здесь: он скопируется на этот компьютер и будет синхронизироваться.')));
     nodes.push(davEl('p', 'hint', t('Нужны логин и пароль приложения от облака: подсказка появится на следующем шаге.')));
+    if (st.conflict && !(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'))) {
+      actions.append(davBtn(t('Открыть папку «Конфликты»'), () => api.dav('openConflicts').catch((e) => showError(e.message))));
+    }
     actions.append(
       davBtn(t('Как это работает'), () => api.dav('info').catch((e) => showError(e.message))),
       davBtn(t('Закрыть'), davClose),
@@ -252,12 +258,33 @@ async function davStepFolder(at) {
     }, 'sync-row primary'));
   }
   if (here !== '/') {
-    main.append(davBtn(DAV.mode === 'open' ? t('Открыть проект из этой папки') : t('Сохранять проект в этой папке'), async () => {
-      try {
-        if (DAV.mode === 'open') await davOpen(here);
-        else await davAttach(here, 'ask');
-      } catch (e) { davFail(err, e); }
-    }, 'sync-row primary'));
+    if (DAV.mode === 'open') {
+      if (res.hasProject === false) {
+        if (res.folders && res.folders.length) {
+          main.append(davEl('p', 'hint', t('Выберите папку нужного проекта ниже.')));
+        } else {
+          main.append(davEl('p', 'sync-line err', t('В этой облачной папке нет файла project.json. Если проект создан на телефоне, откройте его на телефоне, включите синхронизацию в меню и дождитесь окончания выгрузки.')));
+        }
+      } else {
+        let targetInfo = null;
+        try { targetInfo = await api.dav('defaultTarget', DAV.session, here); } catch { /* в тестах или старом окружении defaultTarget может отсутствовать */ }
+        main.append(davBtn(t('Открыть проект из этой папки'), async () => {
+          try { await davOpen(here, false); } catch (e) { davFail(err, e); }
+        }, 'sync-row primary'));
+        if (targetInfo && targetInfo.target) {
+          main.append(davEl('p', 'hint', targetInfo.existing
+            ? t('Уже скачано на этот компьютер: {0}', targetInfo.target)
+            : t('Папка на этом компьютере создастся сама: {0}', targetInfo.target)));
+          main.append(davBtn(t('Выбрать другое место на компьютере…'), async () => {
+            try { await davOpen(here, true); } catch (e) { davFail(err, e); }
+          }, 'sync-row secondary'));
+        }
+      }
+    } else {
+      main.append(davBtn(t('Сохранять проект в этой папке'), async () => {
+        try { await davAttach(here, 'ask'); } catch (e) { davFail(err, e); }
+      }, 'sync-row primary'));
+    }
   }
   nodes.push(main);
   const list = davEl('div', 'sync-list');
@@ -301,9 +328,11 @@ async function davAttach(root, mode) {
   setStatus('ok', t('Синхронизация включена'));
 }
 
-async function davOpen(root) {
+async function davOpen(root, pickCustom = false) {
   await flush();
-  const proj = await api.dav('open', DAV.session, root);
+  const proj = pickCustom
+    ? await api.dav('open', DAV.session, root, true)
+    : await api.dav('open', DAV.session, root);
   if (!proj) return; // отказались выбирать место на компьютере
   davClose();
   enterProject(proj);

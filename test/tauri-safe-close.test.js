@@ -192,3 +192,27 @@ test('мост показывает сбой отправки в облако б
   const bridge = fs.readFileSync(path.join(__dirname, '../desktop/bridge.src.js'), 'utf8');
   assert.match(bridge, /error\.cloudPush/);
 });
+
+test('кнопка «Закрыть без ожидания» прерывает ожидание облака и завершает закрытие', async () => {
+  const listeners = new Map();
+  const bar = { hidden: true };
+  const textEl = { textContent: '' };
+  const skipBtn = {
+    addEventListener(ev, fn) { listeners.set(ev, fn); },
+    removeEventListener(ev, fn) { if (listeners.get(ev) === fn) listeners.delete(ev); },
+  };
+  const { context, calls } = cloudCloseContext(
+    (op) => (op === 'status' ? linked : op === 'syncNow' ? new Promise(() => {}) : true),
+    {
+      $: (sel) => (sel === '#closeSyncBar' ? bar : sel === '#closeSyncSkip' ? skipBtn : sel === '#closeSyncText' ? textEl : null),
+    },
+  );
+  const closing = context.api.prepareClose();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(bar.hidden, false);
+  assert.equal(typeof listeners.get('click'), 'function');
+  listeners.get('click')();
+  assert.equal(await closing, true);
+  assert.equal(bar.hidden, true);
+  assert.deepEqual(calls, ['status', 'syncNow', 'stopPass']);
+});

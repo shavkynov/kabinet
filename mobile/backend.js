@@ -121,8 +121,17 @@ function createBackend(host, { session } = {}) {
     sess.set('currentDir', dir);
   }
 
-  function openAt(dir, link) {
+  async function leaveCurrentFolder() {
+    if (currentDir) autoBackup();
+    if (!folder.sync) return;
+    try { await pushChanged(); } catch (err) { console.error('leave push:', err); }
+    await releaseFolderLock();
+    stopFolder();
+  }
+
+  async function openAt(dir, link) {
     const proj = project.openProject(dir);
+    if (currentDir) await leaveCurrentFolder();
     setCurrent(dir);
     recents.add(recentsFile(), { path: dir, name: proj.name });
     autoBackup();
@@ -413,9 +422,10 @@ function createBackend(host, { session } = {}) {
   });
   handle('recents:remove', (p) => { recents.remove(recentsFile(), String(p)); return true; });
 
-  handle('project:create', (name, mode) => {
+  handle('project:create', async (name, mode) => {
     const dir = uniqueDir(safeFolderName(name));
     const proj = project.createProject(dir, String(name), { mode });
+    await leaveCurrentFolder();
     setCurrent(dir);
     recents.add(recentsFile(), { path: dir, name: proj.name });
     return proj;
@@ -431,15 +441,15 @@ function createBackend(host, { session } = {}) {
     if (pick === '\0zip') {
       const files = await host.pickFiles({ accept: '.zip,application/zip', multiple: false });
       if (!files.length) return null;
-      return openAt(importZipProject(files[0].data, files[0].name.replace(/\.zip$/i, '')));
+      return await openAt(importZipProject(files[0].data, files[0].name.replace(/\.zip$/i, '')));
     }
-    return openAt(pick);
+    return await openAt(pick);
   });
 
-  handle('project:openRecent', (p) => {
+  handle('project:openRecent', async (p) => {
     const dir = String(p);
     if (!recents.has(recentsFile(), dir)) throw new Error('Этого проекта нет в списке недавних.');
-    return openAt(dir);
+    return await openAt(dir);
   });
 
   /** Автоматические копии открытого проекта, новые первыми. */
@@ -581,6 +591,20 @@ function createBackend(host, { session } = {}) {
 
   // ----- работа с обычной папкой -----
 
+  async function runInitialUpload(fn) {
+    folder.busy += 1;
+    try {
+      const res = await withTimeout(fn(), PASS_MAX_MS, 'Синхронизация не отвечает.');
+      passOk();
+      return res;
+    } catch (err) {
+      passFailed(err);
+      throw err;
+    } finally {
+      folder.busy -= 1;
+    }
+  }
+
   /** Пользователь выбрал папку: связываем с ней открытый проект. */
   handle('folder:choose', async () => {
     if (!host.folder) throw new Error('Выбор папки здесь недоступен.');
@@ -600,17 +624,17 @@ function createBackend(host, { session } = {}) {
       setLink(dir, link);
       if (res === 1) {
         startFolder(dir, link, { pull: false });
-        await folder.sync.replaceAll();
+        await runInitialUpload(() => folder.sync.replaceAll());
         notify(t('Проект выгружен в папку «{0}».', link.name || ''));
       } else {
-        startFolder(dir, link);
-        await pullChanges();
+        startFolder(dir, link, { pull: false });
+        await pullChanges(true);
       }
       return project.openProject(dir);
     }
     setLink(dir, link);
-    startFolder(dir, link);
-    await folder.sync.exportAll();
+    startFolder(dir, link, { pull: false });
+    await runInitialUpload(() => folder.sync.exportAll());
     notify(t('Проект выгружен в папку «{0}».', link.name || ''));
     return project.openProject(dir);
   });
@@ -631,19 +655,48 @@ function createBackend(host, { session } = {}) {
         cancelId: 1,
       });
       if (res !== 0) return null;
-      autoBackup();
-      await pushChanged();
-      await releaseFolderLock();
-      stopFolder();
+      await leaveCurrentFolder();
       setCurrent(null);
     }
     const dir = uniqueDir(safeFolderName(name));
     const sync = folderSync.createFolderSync(dir, adapter, { stateFile: stateFileFor(dir, link.uri) });
     await sync.importAll();
     setLink(dir, link);
-    const proj = openAt(dir, link);
+    const proj = await openAt(dir, link);
     notify(t('Открыто из папки «{0}».', link.name || ''));
     return proj;
+  });
+
+  handle('conflicts:list', () => {
+    const dir = requireDir();
+    const cdir = path.join(dir, 'Конфликты');
+    if (!fs.existsSync(cdir)) return [];
+    return fs.readdirSync(cdir, { withFileTypes: true })
+      .filter((e) => e.isFile() && !e.name.startsWith('.') && !e.name.endsWith('.tmp'))
+      .map((e) => e.name)
+      .sort()
+      .reverse();
+  });
+
+  handle('conflicts:restore', async (fileName) => {
+    const dir = requireDir();
+    const base = path.basename(String(fileName || ''));
+    if (!base || base !== fileName || base.startsWith('.') || base.endsWith('.tmp')) {
+      throw new Error('Неверное имя файла конфликта.');
+    }
+    const full = path.join(dir, 'Конфликты', base);
+    if (!fs.existsSync(full)) throw new Error('Файл конфликта не найден.');
+    const buf = fs.readFileSync(full);
+    if (/\.md$/i.test(base)) {
+      const text = buf.toString('utf8');
+      const added = project.addChapter(dir, null);
+      const title = `Конфликт: ${base.replace(/\.md$/i, '')}`.slice(0, 80);
+      project.renameChapter(dir, added.id, title);
+      project.writeChapter(dir, added.id, text);
+      return { kind: 'chapter', id: added.id, project: project.openProject(dir) };
+    }
+    await host.deliver({ name: base, mime: 'application/json', data: new Uint8Array(buf) });
+    return { delivered: true };
   });
 
   /** Разорвать связь с папкой (файлы в папке остаются). */
@@ -1157,6 +1210,7 @@ function createBackend(host, { session } = {}) {
     importFiles: () => call('project:import'),
     projectStats: () => call('project:stats'),
     backupNow: () => call('backup:now'),
+    restoreBackupInteractive: async () => null,
     openBackupFolder: () => call('backup:openFolder'),
     appVersion: () => call('app:version'),
     checkUpdates: () => call('app:checkUpdates'),
@@ -1205,6 +1259,7 @@ function createBackend(host, { session } = {}) {
     onOpenFeedback: on('ui:feedback'),
     onRenameProject: on('ui:renameProject'),
     onBackupNow: on('ui:backupNow'),
+    onRestoreBackup: on('ui:restoreBackup'),
     onOpenBackups: on('ui:openBackups'),
     onOpenSync: on('ui:openSync'),
     onDavEvent: () => {},

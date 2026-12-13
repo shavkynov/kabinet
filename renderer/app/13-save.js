@@ -228,12 +228,35 @@ async function pushToCloudBeforeClose() {
   try { status = await api.dav('status'); } catch { return true; } // нет связи с облаком в настройках: нечего отправлять
   if (!status || !status.linked) return true;
   if (typeof setStatus === 'function') setStatus('ok', cloudCloseText('Отправляю правки в облако перед закрытием…'));
+  const bar = typeof $ === 'function' ? $('#closeSyncBar') : null;
+  const skipBtn = typeof $ === 'function' ? $('#closeSyncSkip') : null;
+  const textEl = typeof $ === 'function' ? $('#closeSyncText') : null;
+  if (textEl) textEl.textContent = cloudCloseText('Отправляю правки в облако перед закрытием…');
+  if (bar) bar.hidden = false;
   let timer = 0;
-  const outcome = await Promise.race([
+  let onSkip = null;
+  const racers = [
     api.dav('syncNow').then((value) => ({ value }), (error) => ({ error })),
     new Promise((resolve) => { timer = setTimeout(() => resolve({ timeout: true }), CLOUD_CLOSE_WAIT_MS); }),
-  ]);
-  clearTimeout(timer);
+  ];
+  if (skipBtn) {
+    racers.push(new Promise((resolve) => {
+      onSkip = () => resolve({ skippedByUser: true });
+      skipBtn.addEventListener('click', onSkip, { once: true });
+    }));
+  }
+  let outcome;
+  try {
+    outcome = await Promise.race(racers);
+  } finally {
+    clearTimeout(timer);
+    if (skipBtn && onSkip) skipBtn.removeEventListener('click', onSkip);
+    if (bar) bar.hidden = true;
+  }
+  if (outcome.skippedByUser) {
+    Promise.resolve(api.dav('stopPass')).catch(() => {});
+    return true;
+  }
   if (outcome.timeout) {
     Promise.resolve(api.dav('stopPass')).catch(() => {}); // остановить обмен: новых записей он уже не сделает
     throw cloudCloseFailure(cloudCloseText('облако отвечает слишком долго.'));
@@ -245,6 +268,10 @@ async function pushToCloudBeforeClose() {
   if (result.status === 'skipped') throw cloudCloseFailure(cloudCloseText('в это время шёл другой обмен.'));
   if (result.status === 'stopped') throw cloudCloseFailure(cloudCloseText('обмен был остановлен.'));
   return true; // «Был конфликт» не мешает закрытию: чужая версия лежит в папке «Конфликты»
+}
+
+if (typeof window !== 'undefined') {
+  window.kabinetFlushAll = () => flush();
 }
 
 if (window.__TAURI__) {
