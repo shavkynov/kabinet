@@ -1,6 +1,6 @@
 [package]
 name = "kabinet-core"
-version = "0.43.8"
+version = "0.43.9"
 edition = "2021"
 publish = false
 
