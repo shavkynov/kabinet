@@ -183,7 +183,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
   };
   for (const name of [
     'onSetLang', 'onOpenCheck', 'onToggleSpell', 'onCheckProgress', 'onContextMenu', 'onToggleSidebar', 'onNewProject',
-    'onOpenProject', 'onCloseProject', 'onRenameProject', 'onToggleTypewriter', 'onToggleParaFocus', 'onToggleMarks', 'onToggleFocus', 'onOpenSettings',
+    'onOpenProject', 'onCloseProject', 'onRenameProject', 'onToggleTypewriter', 'onToggleParaFocus', 'onToggleMarks', 'onToggleFocus', 'onOpenSettings', 'onOpenThemes', 'onPickTheme',
     'onOpenSearch', 'onSaveNow', 'onOpenBoard', 'onOpenStyle', 'onOpenChallenge', 'onCheckUpdates', 'onExport', 'onImportFiles', 'onMenuBar', 'onExternalChange', 'onOpenTemplates', 'onBackupNow',
     'onOpenBackups', 'onOpenFeedback', 'onOpenSync', 'onSyncNow', 'onDavEvent', 'onToggleSound', 'onToggleAmbient',
   ]) window.kabinet[name] = none;
@@ -266,7 +266,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
   const MENU = {
     onOpenCheck: 'ui:openCheck', onToggleSpell: 'ui:toggleSpell', onToggleSidebar: 'ui:toggleSidebar', onNewProject: 'ui:newProject',
     onOpenProject: 'ui:openProject', onCloseProject: 'ui:closeProject', onRenameProject: 'ui:renameProject', onToggleTypewriter: 'ui:toggleTypewriter', onToggleParaFocus: 'ui:toggleParaFocus', onToggleMarks: 'ui:toggleMarks',
-    onToggleFocus: 'ui:toggleFocus', onOpenSettings: 'ui:openSettings', onOpenSearch: 'ui:openSearch', onSaveNow: 'ui:saveNow', onOpenBoard: 'ui:openBoard', onOpenStyle: 'ui:openStyle', onOpenChallenge: 'ui:openChallenge', onCheckUpdates: 'ui:checkUpdates', onExport: 'ui:export',
+    onToggleFocus: 'ui:toggleFocus', onOpenSettings: 'ui:openSettings', onOpenThemes: 'ui:openThemes', onOpenSearch: 'ui:openSearch', onSaveNow: 'ui:saveNow', onOpenBoard: 'ui:openBoard', onOpenStyle: 'ui:openStyle', onOpenChallenge: 'ui:openChallenge', onCheckUpdates: 'ui:checkUpdates', onExport: 'ui:export',
     onImportFiles: 'ui:importFiles', onOpenTemplates: 'ui:openTemplates', onBackupNow: 'ui:backupNow', onRestoreBackup: 'ui:restoreBackup', onOpenBackups: 'ui:openBackups', onOpenFeedback: 'ui:feedback',
     onOpenSync: 'ui:openSync', onSyncNow: 'ui:syncNow', onToggleSound: 'ui:toggleSound', onToggleAmbient: 'ui:toggleAmbient',
   };
@@ -280,6 +280,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
   let soundNotes = 0;
   window.addEventListener('kabinet:sound-note', (e) => { if (soundNotes < 30) { soundNotes += 1; call('log:write', 'info', `звук: ${String(e.detail).slice(0, 200)}`).catch(() => {}); } });
   window.kabinet.onSetLang = subscribe('ui:setLang');
+  window.kabinet.onPickTheme = subscribe('ui:pickTheme');
   window.kabinet.onCheckProgress = subscribe('check:progress');
   window.kabinet.onDavEvent = subscribe('dav:event');
   window.kabinet.onExternalChange = subscribe('sync:changed');

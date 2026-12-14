@@ -1093,4 +1093,9 @@ module.exports = {
   "Конфликты синхронизации": "Sync conflicts",
   "Выберите сохранённую версию, чтобы добавить её в проект отдельной главой или сохранить файлом.": "Choose a saved version to add it to the project as a separate chapter or save it as a file.",
   "Версия добавлена отдельной главой в конец проекта.": "The version has been added as a separate chapter at the end of the project.",
+  "Темы": "Themes",
+  "Темы и бумага": "Themes and paper",
+  "Темы и бумага…": "Themes and paper…",
+  "Сепия": "Sepia",
+  "Чернильная ночь": "Ink night",
 };

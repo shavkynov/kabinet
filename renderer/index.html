@@ -13,18 +13,48 @@
 
   <!-- Стартовый экран -->
   <section id="start" class="screen">
+    <button id="btnStartTheme" class="chrome-btn start-theme-btn" type="button" title="Темы и бумага" aria-label="Темы и бумага">
+      <svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 1.5a5.5 5.5 0 1 0 5.5 5.5c0-.9-.7-1.4-1.5-1.4h-1.1a1.1 1.1 0 0 1-1.1-1.1c0-.5.2-.9.5-1.2.4-.4.2-1.1-.4-1.4A5.5 5.5 0 0 0 9 1.5z"/>
+        <circle cx="6.2" cy="5.2" r=".7" fill="currentColor" stroke="none"/><circle cx="5.4" cy="8.2" r=".7" fill="currentColor" stroke="none"/><circle cx="8.2" cy="10" r=".7" fill="currentColor" stroke="none"/>
+      </svg>
+    </button>
     <div class="start-inner">
-      <h1>Кабинет</h1>
-      <p class="author">Редактор Александра Шавкунова</p>
+      <div class="start-brand">
+        <svg class="start-logo" viewBox="0 0 1024 1024" width="44" height="44" aria-hidden="true">
+          <defs>
+            <linearGradient id="slBg" x1="0" y1="0" x2="0.15" y2="1"><stop offset="0" stop-color="#3a2d23"/><stop offset="1" stop-color="#19130f"/></linearGradient>
+            <linearGradient id="slSheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf7ec"/><stop offset="1" stop-color="#efe5ce"/></linearGradient>
+            <linearGradient id="slGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e5c884"/><stop offset="0.55" stop-color="#caa153"/><stop offset="1" stop-color="#9e7731"/></linearGradient>
+          </defs>
+          <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#slBg)"/>
+          <g transform="rotate(-8 485 520)">
+            <path d="M262 216 H614 L684 286 V774 A28 28 0 0 1 656 802 H262 A28 28 0 0 1 234 774 V244 A28 28 0 0 1 262 216 Z" fill="url(#slSheet)"/>
+            <path d="M614 216 V268 A18 18 0 0 0 632 286 H684 Z" fill="#dfd2b5"/>
+          </g>
+          <path d="M336 692 C402 662 464 682 534 652" fill="none" stroke="#c0643a" stroke-width="20" stroke-linecap="round"/>
+          <g transform="translate(540 652) rotate(36)">
+            <rect x="-50" y="-440" width="100" height="246" rx="20" fill="url(#slGold)"/>
+            <rect x="-56" y="-204" width="112" height="28" rx="14" fill="#8b6628"/>
+            <path d="M-40 -176 L-62 -88 L0 0 L62 -88 L40 -176 Z" fill="url(#slGold)"/>
+            <line x1="0" y1="-4" x2="0" y2="-96" stroke="#2c2116" stroke-width="9" stroke-linecap="round"/>
+            <circle cx="0" cy="-102" r="11" fill="#2c2116"/>
+          </g>
+        </svg>
+        <div>
+          <h1>Кабинет</h1>
+          <p class="author">Редактор Александра Шавкунова</p>
+        </div>
+      </div>
       <p class="sub">Начать новый проект</p>
       <div class="mode-pick">
         <button id="btnNewNovel" type="button" class="mode-card">
-          <span class="mode-ic" aria-hidden="true">📖</span>
+          <span class="mode-ic" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5C6 4.2 9.2 4.2 12 6c2.8-1.8 6-1.8 9-.5v13.5c-3-1.3-6.2-1.3-9 .5-2.8-1.8-6-1.8-9-.5z"/><path d="M12 6v13.5"/></svg></span>
           <span class="mode-name">Роман</span>
           <span class="mode-desc">Главы, персонажи и места, длинный текст</span>
         </button>
         <button id="btnNewStories" type="button" class="mode-card">
-          <span class="mode-ic" aria-hidden="true">✒️</span>
+          <span class="mode-ic" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 2-7-7 2-7 7z"/><path d="M19 5l-7 7"/><path d="M5 19l3-1-2-2z"/><path d="M4 21h16"/></svg></span>
           <span class="mode-name">Рассказы</span>
           <span class="mode-desc">Один рассказ или сборник: знаки, листы, лимит</span>
         </button>
@@ -43,6 +73,64 @@
       </div>
     </div>
   </section>
+
+  <!-- Отдельное меню тем и бумаги (работает и на стартовом экране, и в проекте) -->
+  <div id="themePanel" class="panel" hidden>
+    <h3>Темы</h3>
+    <button type="button" class="theme-card theme-card-sys" data-theme-pick="system" aria-pressed="false">
+      <span class="th-chip th-chip-sys" aria-hidden="true"></span>
+      <span class="th-lbl">Как в системе</span>
+    </button>
+    <p class="subhead">Светлые</p>
+    <div class="theme-grid">
+      <button type="button" class="theme-card" data-theme-pick="light" aria-pressed="false" style="--c-side:#ebe8e1;--c-paper:#fbfaf7;--c-accent:#7a5c3e"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Бумага</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-sepia" aria-pressed="false" style="--c-side:#e4d7be;--c-paper:#f6eedc;--c-accent:#7d491d"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Сепия</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-snow" aria-pressed="false" style="--c-side:#e8ecf0;--c-paper:#fbfcfd;--c-accent:#35648f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Снежная</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-sage" aria-pressed="false" style="--c-side:#e4e9de;--c-paper:#f9fbf6;--c-accent:#4a6c3f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Шалфей</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-sand" aria-pressed="false" style="--c-side:#ece4d4;--c-paper:#fcf8ef;--c-accent:#8a5d24"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Песок</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-rose" aria-pressed="false" style="--c-side:#ece4e4;--c-paper:#fcf9f9;--c-accent:#92454f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Пудра</span></button>
+    </div>
+    <p class="subhead">Тёмные</p>
+    <div class="theme-grid">
+      <button type="button" class="theme-card" data-theme-pick="dark" aria-pressed="false" style="--c-side:#171614;--c-paper:#232220;--c-accent:#c9a27a"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Тёплая тьма</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-oled" aria-pressed="false" style="--c-side:#08090a;--c-paper:#121316;--c-accent:#cfa46e"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Чернильная ночь</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-graphite" aria-pressed="false" style="--c-side:#161718;--c-paper:#242527;--c-accent:#7fa6d6"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Графит</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-forest" aria-pressed="false" style="--c-side:#121613;--c-paper:#1f2521;--c-accent:#8bb37a"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Лес</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-midnight" aria-pressed="false" style="--c-side:#10121a;--c-paper:#1b1e2a;--c-accent:#9aa6e8"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Полночь</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-ember" aria-pressed="false" style="--c-side:#17120f;--c-paper:#262019;--c-accent:#d19a66"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Кофе</span></button>
+    </div>
+    <select id="setTheme" aria-label="Тема" hidden>
+      <option value="system">Как в системе</option>
+      <option value="light">Бумага</option>
+      <option value="light-sepia">Сепия</option>
+      <option value="light-snow">Снежная</option>
+      <option value="light-sage">Шалфей</option>
+      <option value="light-sand">Песок</option>
+      <option value="light-rose">Пудра</option>
+      <option value="dark">Тёплая тьма</option>
+      <option value="dark-oled">Чернильная ночь</option>
+      <option value="dark-graphite">Графит</option>
+      <option value="dark-forest">Лес</option>
+      <option value="dark-midnight">Полночь</option>
+      <option value="dark-ember">Кофе</option>
+    </select>
+    <h3>Бумага</h3>
+    <div class="row">
+      <label for="setPaper">Бумага</label>
+      <select id="setPaper">
+        <option value="none">Гладкая</option>
+        <option value="grain">Зернистая</option>
+        <option value="warm">Тёплая, зернистая</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="setGrain">Зернистость</label>
+      <div class="ctl">
+        <input id="setGrain" type="range" min="0" max="100" step="1">
+        <input id="numGrain" class="num" type="text" inputmode="decimal" autocomplete="off" aria-label="Зернистость, число">
+      </div>
+    </div>
+  </div>
 
   <!-- Рабочий экран -->
   <section id="workspace" class="screen" hidden>
@@ -366,6 +454,12 @@
           <path d="M2 5h2.5L8 2v10L4.5 9H2z"/><path d="M11 4.6c1 .8 1 3.8 0 4.8M13.4 2.8c2 1.9 2 6.5 0 8.4"/>
         </svg>
       </button>
+      <button id="btnTheme" class="chrome-btn" type="button" title="Темы и бумага" aria-label="Темы и бумага">
+        <svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 1.5a5.5 5.5 0 1 0 5.5 5.5c0-.9-.7-1.4-1.5-1.4h-1.1a1.1 1.1 0 0 1-1.1-1.1c0-.5.2-.9.5-1.2.4-.4.2-1.1-.4-1.4A5.5 5.5 0 0 0 9 1.5z"/>
+          <circle cx="6.2" cy="5.2" r=".7" fill="currentColor" stroke="none"/><circle cx="5.4" cy="8.2" r=".7" fill="currentColor" stroke="none"/><circle cx="8.2" cy="10" r=".7" fill="currentColor" stroke="none"/>
+        </svg>
+      </button>
       <button id="btnSettings" class="chrome-btn" type="button" title="Текст и оформление (⌘,)" aria-label="Текст и оформление">Aa</button>
       <button id="btnTyping" class="chrome-btn" type="button" title="При наборе: подчёркивание ошибок, типографика, анимация букв" aria-label="При наборе">
         <svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -476,44 +570,6 @@
         </div>
       </details>
 
-      <h3>Оформление</h3>
-      <div class="row">
-        <label for="setTheme">Тема</label>
-        <select id="setTheme">
-          <option value="system">Как в системе</option>
-          <optgroup label="Светлые">
-            <option value="light">Бумага</option>
-            <option value="light-snow">Снежная</option>
-            <option value="light-sage">Шалфей</option>
-            <option value="light-sand">Песок</option>
-            <option value="light-rose">Пудра</option>
-          </optgroup>
-          <optgroup label="Тёмные">
-            <option value="dark">Тёплая тьма</option>
-            <option value="dark-graphite">Графит</option>
-            <option value="dark-forest">Лес</option>
-            <option value="dark-midnight">Полночь</option>
-            <option value="dark-ember">Кофе</option>
-          </optgroup>
-        </select>
-      </div>
-      <div class="row">
-        <label for="setPaper">Бумага</label>
-        <select id="setPaper">
-          <option value="none">Гладкая</option>
-          <option value="grain">Зернистая</option>
-          <option value="warm">Тёплая, зернистая</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="setGrain">Зернистость</label>
-        <div class="ctl">
-          <input id="setGrain" type="range" min="0" max="100" step="1">
-          <input id="numGrain" class="num" type="text" inputmode="decimal" autocomplete="off" aria-label="Зернистость, число">
-        </div>
-      </div>
-
-
       <details class="more">
         <summary><span>Проект и поиск</span></summary>
         <div class="row">
@@ -562,10 +618,10 @@
         <input id="setSoundOn" type="checkbox">
       </div>
       <div id="chipProfile" class="chips" role="radiogroup" aria-label="Вариант звука клавиш">
-        <button type="button" data-value="typewriter"><span>⌨️</span>Машинка</button>
-        <button type="button" data-value="soft"><span>☁️</span>Мягкие</button>
-        <button type="button" data-value="mech"><span>🔘</span>Механика</button>
-        <button type="button" data-value="pen"><span>🖋️</span>Перо</button>
+        <button type="button" data-value="typewriter"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="14" height="9.5" rx="2"/><path d="M5 5V3.2h8V5M5.5 8.5h.01M9 8.5h.01M12.5 8.5h.01M6 11.5h6"/></svg></span>Машинка</button>
+        <button type="button" data-value="soft"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 13h9a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 6 6.8 3.1 3.1 0 0 0 4.5 13z"/></svg></span>Мягкие</button>
+        <button type="button" data-value="mech"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="12" height="12" rx="2.6"/><rect x="6" y="5.5" width="6" height="5" rx="1.2"/></svg></span>Механика</button>
+        <button type="button" data-value="pen"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 14.5l4-1 7-7a1.8 1.8 0 0 0-2.5-2.5l-7 7z"/><path d="M10.8 5.2l2 2"/></svg></span>Перо</button>
       </div>
       <div class="row">
         <label for="setVolume">Громкость</label>
@@ -581,11 +637,11 @@
         <input id="setAmbientOn" type="checkbox">
       </div>
       <div id="chipAmbient" class="chips" role="radiogroup" aria-label="Вариант эмбиента">
-        <button type="button" data-value="rain"><span>🌧️</span>Дождь</button>
-        <button type="button" data-value="fire"><span>🔥</span>Камин</button>
-        <button type="button" data-value="wind"><span>🍃</span>Ветер</button>
-        <button type="button" data-value="sea"><span>🌊</span>Море</button>
-        <button type="button" data-value="hum"><span>🌙</span>Тишина</button>
+        <button type="button" data-value="rain"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5h9a2.5 2.5 0 0 0 .3-5 3.6 3.6 0 0 0-7-.6A2.8 2.8 0 0 0 4.5 10.5z"/><path d="M6 13.5l-.8 2M9 13.5l-.8 2M12 13.5l-.8 2"/></svg></span>Дождь</button>
+        <button type="button" data-value="fire"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.2c.4 2.4-1.8 3.6-1.8 5.4a1.8 1.8 0 0 0 3.3 1c1.2 1.2 1.5 2.8.8 4.4a3.8 3.8 0 0 1-7.2-.8c0-2.6 1.8-4.5 2.8-6.4.6-1.1 1.4-2.4 2.1-3.6z"/></svg></span>Камин</button>
+        <button type="button" data-value="wind"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.8h8.5a1.8 1.8 0 1 0-1.8-1.8M2.5 10h11a1.8 1.8 0 1 1-1.8 1.8M2.5 13.2h6"/></svg></span>Ветер</button>
+        <button type="button" data-value="sea"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7c1.6-1.5 3.2-1.5 4.8 0s3.2 1.5 4.8 0 3.2-1.5 4.4 0"/><path d="M2 11.5c1.6-1.5 3.2-1.5 4.8 0s3.2 1.5 4.8 0 3.2-1.5 4.4 0"/></svg></span>Море</button>
+        <button type="button" data-value="hum"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 11.8A5.2 5.2 0 0 1 6.2 5.5a5.4 5.4 0 1 0 6.3 6.3z"/></svg></span>Тишина</button>
       </div>
       <div id="ambientSrc" class="srclist" hidden></div>
       <div class="row">
@@ -608,7 +664,7 @@
         <summary><span>Свои звуки</span></summary>
         <p class="subhead">Свои звуки клавиш</p>
         <div id="chipKeySlots" class="chips" role="group" aria-label="Клавиша">
-          <button type="button" data-value="key"><span>⌨️</span>Буквы</button>
+          <button type="button" data-value="key"><span><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="2"/><path d="M5.5 7.5h.01M9 7.5h.01M12.5 7.5h.01M6 10.5h6"/></svg></span>Буквы</button>
           <button type="button" data-value="space"><span>␣</span>Пробел</button>
           <button type="button" data-value="backspace"><span>⌫</span>Delete</button>
           <button type="button" data-value="enter"><span>↵</span>Enter</button>
@@ -971,6 +1027,64 @@
       </div>
     </div>
   </section>
+
+  <!-- Отдельное меню тем и бумаги (работает и на стартовом экране, и в проекте) -->
+  <div id="themePanel" class="panel" hidden>
+    <h3>Темы</h3>
+    <button type="button" class="theme-card theme-card-sys" data-theme-pick="system" aria-pressed="false">
+      <span class="th-chip th-chip-sys" aria-hidden="true"></span>
+      <span class="th-lbl">Как в системе</span>
+    </button>
+    <p class="subhead">Светлые</p>
+    <div class="theme-grid">
+      <button type="button" class="theme-card" data-theme-pick="light" aria-pressed="false" style="--c-side:#ebe8e1;--c-paper:#fbfaf7;--c-accent:#7a5c3e"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Бумага</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-sepia" aria-pressed="false" style="--c-side:#e4d7be;--c-paper:#f6eedc;--c-accent:#7d491d"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Сепия</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-snow" aria-pressed="false" style="--c-side:#e8ecf0;--c-paper:#fbfcfd;--c-accent:#35648f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Снежная</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-sage" aria-pressed="false" style="--c-side:#e4e9de;--c-paper:#f9fbf6;--c-accent:#4a6c3f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Шалфей</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-sand" aria-pressed="false" style="--c-side:#ece4d4;--c-paper:#fcf8ef;--c-accent:#8a5d24"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Песок</span></button>
+      <button type="button" class="theme-card" data-theme-pick="light-rose" aria-pressed="false" style="--c-side:#ece4e4;--c-paper:#fcf9f9;--c-accent:#92454f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Пудра</span></button>
+    </div>
+    <p class="subhead">Тёмные</p>
+    <div class="theme-grid">
+      <button type="button" class="theme-card" data-theme-pick="dark" aria-pressed="false" style="--c-side:#171614;--c-paper:#232220;--c-accent:#c9a27a"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Тёплая тьма</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-oled" aria-pressed="false" style="--c-side:#08090a;--c-paper:#121316;--c-accent:#cfa46e"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Чернильная ночь</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-graphite" aria-pressed="false" style="--c-side:#161718;--c-paper:#242527;--c-accent:#7fa6d6"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Графит</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-forest" aria-pressed="false" style="--c-side:#121613;--c-paper:#1f2521;--c-accent:#8bb37a"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Лес</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-midnight" aria-pressed="false" style="--c-side:#10121a;--c-paper:#1b1e2a;--c-accent:#9aa6e8"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Полночь</span></button>
+      <button type="button" class="theme-card" data-theme-pick="dark-ember" aria-pressed="false" style="--c-side:#17120f;--c-paper:#262019;--c-accent:#d19a66"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Кофе</span></button>
+    </div>
+    <select id="setTheme" aria-label="Тема" hidden>
+      <option value="system">Как в системе</option>
+      <option value="light">Бумага</option>
+      <option value="light-sepia">Сепия</option>
+      <option value="light-snow">Снежная</option>
+      <option value="light-sage">Шалфей</option>
+      <option value="light-sand">Песок</option>
+      <option value="light-rose">Пудра</option>
+      <option value="dark">Тёплая тьма</option>
+      <option value="dark-oled">Чернильная ночь</option>
+      <option value="dark-graphite">Графит</option>
+      <option value="dark-forest">Лес</option>
+      <option value="dark-midnight">Полночь</option>
+      <option value="dark-ember">Кофе</option>
+    </select>
+    <h3>Бумага</h3>
+    <div class="row">
+      <label for="setPaper">Бумага</label>
+      <select id="setPaper">
+        <option value="none">Гладкая</option>
+        <option value="grain">Зернистая</option>
+        <option value="warm">Тёплая, зернистая</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="setGrain">Зернистость</label>
+      <div class="ctl">
+        <input id="setGrain" type="range" min="0" max="100" step="1">
+        <input id="numGrain" class="num" type="text" inputmode="decimal" autocomplete="off" aria-label="Зернистость, число">
+      </div>
+    </div>
+  </div>
 
   <dialog id="syncDialog">
     <div id="syncBody"></div>

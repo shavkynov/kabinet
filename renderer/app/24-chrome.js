@@ -2,6 +2,7 @@
 
 const PANELS = {
   text: ['#settings', '#btnSettings'],
+  theme: ['#themePanel', '#btnTheme'],
   sound: ['#soundPanel', '#btnSound'],
   check: ['#checkPanel', '#btnCheck'],
   typing: ['#typingPanel', '#btnTyping'],
@@ -18,16 +19,18 @@ function closePanels() {
     $(panel).hidden = true;
     $(btn).classList.remove('on');
   }
+  if ($('#btnStartTheme')) $('#btnStartTheme').classList.remove('on');
   // Фокус не должен пропасть вместе с панелью: возвращаем его в текст.
-  if (inside && editor && editor.isEditable && currentId && isTextKind(currentKind)) editor.commands.focus();
+  if (inside && project && !$('#workspace').hidden && editor && editor.isEditable && currentId && isTextKind(currentKind)) editor.commands.focus();
 }
 
 function openPanel(name) {
-  if (!project || (typeof isChallengeActive === 'function' && isChallengeActive())) return;
+  if ((name !== 'theme' && !project) || (typeof isChallengeActive === 'function' && isChallengeActive())) return;
   closePanels();
   const [panel, btn] = PANELS[name];
   $(panel).hidden = false;
   $(btn).classList.add('on');
+  if (name === 'theme' && $('#btnStartTheme')) $('#btnStartTheme').classList.add('on');
   if (name === 'check' && checker) checker.open();
   if (name === 'check' && $('#viewTense') && !$('#viewTense').hidden) {
     renderTense();

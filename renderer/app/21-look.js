@@ -257,6 +257,11 @@ function applySettings() {
   if (!settings.projectGoalOn) closeProjPop();
   $('#setGoalChime').checked = settings.goalChime;
   $('#setTheme').value = settings.theme;
+  document.querySelectorAll('[data-theme-pick]').forEach((b) => {
+    const on = b.dataset.themePick === settings.theme;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
   $('#setPaper').value = settings.paper;
   $('#setPara').value = settings.para;
   $('#setExportNumbers').checked = settings.exportNumbers;

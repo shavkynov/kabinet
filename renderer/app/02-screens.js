@@ -220,6 +220,7 @@ function enterProject(proj) {
   dirtyKind = null;
   for (const k of Object.keys(lastSelected)) lastSelected[k] = null;
   closeMenu();
+  closeSettings();
   applyAmbient();
   resetNote();
   clearChapMeta();

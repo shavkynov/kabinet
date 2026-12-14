@@ -156,6 +156,21 @@ fn mt(ru: &str) -> String {
     if !LANG_EN.load(std::sync::atomic::Ordering::SeqCst) { return ru.to_string(); }
     match ru {
         "Вид" => "View",
+        "Бумага" => "Paper",
+        "Графит" => "Graphite",
+        "Как в системе" => "Match system",
+        "Кофе" => "Coffee",
+        "Лес" => "Forest",
+        "Песок" => "Sand",
+        "Полночь" => "Midnight",
+        "Пудра" => "Rose",
+        "Сепия" => "Sepia",
+        "Снежная" => "Snow",
+        "Темы" => "Themes",
+        "Темы и бумага…" => "Themes and paper…",
+        "Тёплая тьма" => "Warm dark",
+        "Чернильная ночь" => "Ink night",
+        "Шалфей" => "Sage",
         "Восстановить из копии…" => "Restore from backup…",
         "Вставить" => "Paste",
         "Выделить всё" => "Select all",
@@ -278,6 +293,26 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&it("app:fullscreen", "Полный экран", Some(if mac { "Ctrl+Cmd+F" } else { "F11" }))?)
         .build()?;
 
+    let themes = SubmenuBuilder::new(app, &mt("Темы"))
+        .item(&it("ui:openThemes", "Темы и бумага…", None)?)
+        .separator()
+        .item(&it("theme:system", "Как в системе", None)?)
+        .separator()
+        .item(&it("theme:light", "Бумага", None)?)
+        .item(&it("theme:light-sepia", "Сепия", None)?)
+        .item(&it("theme:light-snow", "Снежная", None)?)
+        .item(&it("theme:light-sage", "Шалфей", None)?)
+        .item(&it("theme:light-sand", "Песок", None)?)
+        .item(&it("theme:light-rose", "Пудра", None)?)
+        .separator()
+        .item(&it("theme:dark", "Тёплая тьма", None)?)
+        .item(&it("theme:dark-oled", "Чернильная ночь", None)?)
+        .item(&it("theme:dark-graphite", "Графит", None)?)
+        .item(&it("theme:dark-forest", "Лес", None)?)
+        .item(&it("theme:dark-midnight", "Полночь", None)?)
+        .item(&it("theme:dark-ember", "Кофе", None)?)
+        .build()?;
+
     let updates = SubmenuBuilder::new(app, &mt("Справка"))
         .item(&it("ui:feedback", "Сообщить об ошибке или идее…", None)?)
         .item(&it("log:folder", "Открыть папку журнала", None)?)
@@ -292,7 +327,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         let app_menu = SubmenuBuilder::new(app, &mt("Кабинет")).item(&about).separator().item(&lang).separator().hide_with_text(&mt("Скрыть «Кабинет»")).hide_others_with_text(&mt("Скрыть остальные")).show_all_with_text(&mt("Показать все")).separator().quit_with_text(&mt("Завершить «Кабинет»")).build()?;
         menu = menu.item(&app_menu);
     }
-    menu.item(&file).item(&edit).item(&view).item(&updates).item(&window).build()
+    menu.item(&file).item(&edit).item(&view).item(&themes).item(&updates).item(&window).build()
 }
 
 fn on_menu(app: &tauri::AppHandle, id: &str) {
@@ -338,6 +373,7 @@ fn on_menu(app: &tauri::AppHandle, id: &str) {
                 let _ = restore_interactive(&app2, dir, dav).await;
             });
         }
+        other if other.starts_with("theme:") => { let _ = app.emit("ui:pickTheme", &other[6..]); }
         other if other.starts_with("ui:") => { let _ = app.emit(other, ()); }
         _ => {}
     }

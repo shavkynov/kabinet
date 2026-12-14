@@ -34,8 +34,33 @@ test('темы: допустимые значения и режим окна', (
   assert.equal(themeMode('dark-forest'), 'dark');
 });
 
-test('темы: каждая есть в списке настроек', () => {
-  for (const t of THEMES) assert.ok(html.includes(`<option value="${t.id}">`), `нет пункта ${t.id}`);
+test('темы: каждая есть в списке настроек и в отдельном меню тем', () => {
+  assert.ok(html.includes('id="themePanel"'), 'нет отдельной панели тем');
+  assert.ok(html.includes('data-theme-pick="system"'), 'нет карточки «Как в системе»');
+  for (const t of THEMES) {
+    assert.ok(html.includes(`<option value="${t.id}">`), `нет пункта ${t.id}`);
+    assert.ok(html.includes(`data-theme-pick="${t.id}"`), `нет карточки темы ${t.id}`);
+  }
+});
+
+test('бумага «Тёплая, зернистая» работает и читается во всех темах', () => {
+  for (const t of THEMES) {
+    const v = vars(t.id);
+    const m = css.match(new RegExp(`:root\\[data-theme="${t.id}"\\]\\[data-paper="warm"\\]\\s*\\{[^}]*--paper:\\s*(#[0-9a-fA-F]{6})`));
+    assert.ok(m, `нет правила тёплой бумаги для ${t.id}`);
+    assert.ok(ratio(v.text, m[1]) >= 7, `${t.id}: контраст текста на тёплой бумаге ${ratio(v.text, m[1]).toFixed(1)}`);
+  }
+});
+
+test('тёмный режим: осветлённые маркеры анализа и орфографии читаются на тёмной бумаге', () => {
+  const darkBlock = css.match(/:root\[data-theme\^="dark"\]\s*\{([^}]*)\}/);
+  assert.ok(darkBlock, 'нет блока осветлённых маркеров для dark');
+  const darkPaper = vars('dark').paper;
+  const pairs = [...darkBlock[1].matchAll(/--(lt|an)-[\w-]+:\s*(#[0-9a-fA-F]{6})/g)];
+  assert.ok(pairs.length >= 20, 'мало переменных маркеров в dark-блоке');
+  for (const [decl, , hex] of pairs) {
+    assert.ok(ratio(hex, darkPaper) >= 4.5, `${decl} (${hex}) слишком тёмный для dark-бумаги`);
+  }
 });
 
 test('темы: цветные темы читаются (контраст текста, второстепенного текста и акцента)', () => {

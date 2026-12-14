@@ -5,11 +5,13 @@
 
 const THEMES = [
   { id: 'light', mode: 'light' },
+  { id: 'light-sepia', mode: 'light' },
   { id: 'light-snow', mode: 'light' },
   { id: 'light-sage', mode: 'light' },
   { id: 'light-sand', mode: 'light' },
   { id: 'light-rose', mode: 'light' },
   { id: 'dark', mode: 'dark' },
+  { id: 'dark-oled', mode: 'dark' },
   { id: 'dark-graphite', mode: 'dark' },
   { id: 'dark-forest', mode: 'dark' },
   { id: 'dark-midnight', mode: 'dark' },

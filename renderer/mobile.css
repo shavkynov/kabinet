@@ -58,7 +58,7 @@ body.mob .side-foot .link { padding: 8px 6px; }
 body.mob .ch .num { opacity: .7; }
 
 /* ---------- телефон: лист и две панели ---------- */
-body.mob.m-compact #chromeRight .chrome-btn:not(#btnMenu):not(#btnNotes):not(#btnSettings) { display: none; }
+body.mob.m-compact #chromeRight .chrome-btn:not(#btnMenu):not(#btnNotes):not(#btnTheme):not(#btnSettings) { display: none; }
 body.mob.m-compact #toolbar { padding: 4px 12px; border-top: none; justify-content: center !important; }
 body.mob.m-compact #toolbar .bar-info { flex: none; container-type: normal; overflow: visible; }
 body.mob.m-compact #toolbar #barStreak .st-lbl { display: none; }
@@ -197,7 +197,7 @@ body.mob #barStreak { min-height: 32px; padding: 4px 8px; }
 #syncDot[hidden] { display: none; }
 #syncDot.ok { background: var(--muted); opacity: .6; }
 #syncDot.busy { background: var(--accent); animation: sync-pulse 1s ease-in-out infinite; }
-#syncDot.err { background: #e5484d; }
+#syncDot.err { background: var(--danger); }
 #syncDot.conflict { background: #f5a524; }
 @keyframes sync-pulse { 50% { opacity: .25; } }
 body.focus-mode #syncDot.ok { display: none; }
@@ -269,7 +269,7 @@ body.mob.m-compact #syncDot::before {
   pointer-events: none;
 }
 body.mob.m-compact #syncDot.busy::before { background: var(--accent); }
-body.mob.m-compact #syncDot.err::before { background: #e5484d; }
+body.mob.m-compact #syncDot.err::before { background: var(--danger); }
 body.mob.m-compact #syncDot.conflict::before { background: #f5a524; }
 body.mob.m-compact #syncDot:focus-visible {
   outline: 2px solid var(--accent);
@@ -297,5 +297,5 @@ body.mob .ch.selected .num { color: var(--text); opacity: 1; }
 .recent-sync { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .recent-sync i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .6; }
 .recent-sync.ok i { background: #3fa66a; opacity: 1; }
-.recent-sync.err { color: #c8363b; }
-.recent-sync.err i { background: #e5484d; opacity: 1; }
+.recent-sync.err { color: var(--danger); }
+.recent-sync.err i { background: var(--danger); opacity: 1; }

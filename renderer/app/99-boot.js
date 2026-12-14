@@ -74,6 +74,8 @@ function init() {
   api.onToggleMarks(() => { settings.marks = !settings.marks; applySettings(); saveSettings(); });
   api.onToggleFocus(() => toggleFocusMode());
   api.onOpenSettings(() => { if (project && !(typeof isChallengeActive === 'function' && isChallengeActive())) toggleSettings(); });
+  if (api.onOpenThemes) api.onOpenThemes(() => { if (!(typeof isChallengeActive === 'function' && isChallengeActive())) togglePanel('theme'); });
+  if (api.onPickTheme) api.onPickTheme((id) => { if (isTheme(id)) { settings.theme = id; applySettings(); saveSettings(); } });
   if (api.onSaveNow) api.onSaveNow(() => { if (project) saveNow(); });
   if (api.onOpenBoard) api.onOpenBoard(() => { if (project) openBoard(); });
   if (api.onOpenStyle) api.onOpenStyle(() => { if (project) openPanel('style'); });

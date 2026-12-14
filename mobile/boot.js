@@ -241,6 +241,7 @@ function buildMenu(be, hw) {
     { label: t('Фоновый эмбиент вкл / выкл'), run: go('ui:toggleAmbient'), disabled: !has },
     ...(hw.connected() ? [{ label: t('Звуки клавиш вкл / выкл'), run: go('ui:toggleSound'), disabled: !has }] : []),
     { label: t('Текст и оформление…'), run: go('ui:openSettings'), disabled: !has },
+    { label: t('Темы и бумага…'), run: go('ui:openThemes') },
     { sep: true },
     { head: t('Правка') },
     { label: t('Цель по словам…'), run: () => {

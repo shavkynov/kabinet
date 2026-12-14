@@ -1243,6 +1243,8 @@ function createBackend(host, { session } = {}) {
     onToggleMarks: on('ui:toggleMarks'),
     onToggleFocus: on('ui:toggleFocus'),
     onOpenSettings: on('ui:openSettings'),
+    onOpenThemes: on('ui:openThemes'),
+    onPickTheme: on('ui:pickTheme'),
     onOpenSearch: on('ui:openSearch'),
     onSaveNow: on('ui:saveNow'),
     onOpenBoard: on('ui:openBoard'),

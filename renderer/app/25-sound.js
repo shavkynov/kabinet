@@ -132,6 +132,15 @@ function wireChrome() {
   // На компьютере кнопки нет: панель глав прячется и возвращается границей (⌘\ тоже работает). Кнопка осталась только на Android.
   if (document.body.classList.contains('mob')) $('#btnSidebar').addEventListener('click', toggleSidebar);
   else $('#btnSidebar').remove();
+  $('#btnTheme').addEventListener('click', () => togglePanel('theme'));
+  if ($('#btnStartTheme')) $('#btnStartTheme').addEventListener('click', () => togglePanel('theme'));
+  $('#themePanel').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-theme-pick]');
+    if (!btn || !isTheme(btn.dataset.themePick)) return;
+    settings.theme = btn.dataset.themePick;
+    applySettings();
+    saveSettings();
+  });
   $('#btnSettings').addEventListener('click', toggleSettings);
   $('#btnSound').addEventListener('click', () => togglePanel('sound'));
   $('#btnSplit').addEventListener('click', toggleSplit);
@@ -211,7 +220,7 @@ function wireChrome() {
   // клик мимо панели настроек закрывает её
   document.addEventListener('mousedown', (e) => {
     if (!anyPanelOpen()) return;
-    if (e.target.closest('.panel') || e.target.closest('#chromeRight')) return;
+    if (e.target.closest('.panel') || e.target.closest('#chromeRight') || e.target.closest('#btnStartTheme')) return;
     if (!$('#checkPanel').hidden) return; // список замечаний остаётся, пока вы правите текст
     closePanels();
   });
