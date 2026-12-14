@@ -1098,4 +1098,8 @@ module.exports = {
   "Темы и бумага…": "Themes and paper…",
   "Сепия": "Sepia",
   "Чернильная ночь": "Ink night",
+  "Восстановить": "Restore",
+  "Корзина пуста": "Trash is empty",
+  "Удалить выбранные записи ({0}) навсегда? Это нельзя отменить.": "Delete selected items ({0}) permanently? This cannot be undone.",
+  "Восстановлено записей: {0}": "Restored items: {0}",
 };

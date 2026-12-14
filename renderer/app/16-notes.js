@@ -62,7 +62,7 @@ function initNoteEditor() {
     ],
     content: '',
     editable: false,
-    editorProps: { handlePaste: handleOfficePaste, clipboardTextSerializer: clipboardText },
+    editorProps: { handlePaste: handleOfficePaste, clipboardTextSerializer: clipboardText, handleDoubleClick: handleEditorDoubleClick },
     onUpdate: () => {
       updateNoteToolbar();
       if (noteLoading || !noteId) return;
@@ -552,14 +552,39 @@ function wireLists() {
     el: $('#trashList'),
     numbered: false,
     reorderable: false,
+    renameable: false,
     getItems: () => itemsOf('trash'),
     getSelectedId: () => trashSel,
-    onOpen: (id) => { trashSel = id; trashListCtl.updateSelection(); },
-    onAdd: () => restoreFromTrash(trashSel),
-    onDelete: () => purgeFromTrash(trashSel),
+    isSelected: (id) => trashPicked.has(id) || id === trashSel,
+    isPicked: (id) => trashPicked.has(id),
+    onOpen: (id) => {
+      if (trashPicked.size > 0) {
+        toggleTrashPick(id);
+        return;
+      }
+      trashSel = id;
+      trashListCtl.updateSelection();
+      if (document.body.classList.contains('mob')) {
+        const item = itemsOf('trash').find((x) => x.id === id);
+        const row = [...$('#trashList').querySelectorAll('.ch')].find((r) => r.dataset.id === id);
+        if (item && row) {
+          const r = row.getBoundingClientRect();
+          trashMenu(item, r.left + 16, r.bottom);
+        }
+      }
+    },
+    onAdd: () => restoreFromTrash(trashTargetsFor(null)),
+    onDelete: () => purgeFromTrash(trashTargetsFor(null)),
     onRename: () => Promise.resolve(),
     onReorder: () => Promise.resolve(),
     onContext: trashMenu,
+    onEscape: () => {
+      if (!trashPicked.size && !trashSel) return false;
+      trashPicked.clear();
+      trashSel = null;
+      trashListCtl.updateSelection();
+      return true;
+    },
     onSelectRelative: (d) => {
       const list = itemsOf('trash');
       if (!list.length) return;
@@ -678,8 +703,12 @@ function wireLists() {
   $('#addCharacter').addEventListener('click', () => addDoc('character'));
   $('#addPlace').addEventListener('click', () => addDoc('place'));
   $('#addItem').addEventListener('click', () => addDoc('item'));
-  $('#btnRestore').addEventListener('click', () => restoreFromTrash(trashSel));
   $('#btnEmptyTrash').addEventListener('click', emptyTrashAll);
+  document.querySelector('[data-sec="trash"] .sec-head').addEventListener('contextmenu', (e) => {
+    if (!project || !(project.trash || []).length) return;
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, [{ label: 'Очистить корзину…', onClick: emptyTrashAll }]);
+  });
   // правый клик по заголовку «Персонажи» / «Места»: шаблон карточки
   for (const kind of ['character', 'place']) {
     document.querySelector(`[data-sec="${kind}"] .sec-head`).addEventListener('contextmenu', (e) => {

@@ -19,7 +19,7 @@ function initEditor2() {
     ],
     content: '',
     editable: false,
-    editorProps: { handlePaste: handleOfficePaste, clipboardTextSerializer: clipboardText },
+    editorProps: { handlePaste: handleOfficePaste, clipboardTextSerializer: clipboardText, handleDoubleClick: handleEditorDoubleClick },
     onUpdate: () => {
       if (p2.loading || !p2.id) return;
       p2.dirty = true;

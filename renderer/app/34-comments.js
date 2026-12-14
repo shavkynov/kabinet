@@ -355,14 +355,18 @@ function wireComments() {
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commentAction(ta.dataset.edit, 'save'); }
   });
   editor.view.dom.addEventListener('mousedown', () => { if (!$('#cmtPop').hidden) hideCommentPop(); });
-  // клик по жёлтому фрагменту в тексте подсвечивает комментарий в списке
+  // клик по жёлтому фрагменту в тексте подсвечивает комментарий в списке (на двойной клик не сбиваем выделение)
   editor.view.dom.addEventListener('click', (e) => {
+    if (e.detail >= 2) return;
     const el = e.target.closest && e.target.closest('.cmt');
     if (el && editor.state.selection.empty) {
-      cmtActive = el.dataset.cid;
-      setActiveComment(editor, cmtActive);
-      renderComments();
-      const item = document.querySelector(`#cmtList .cmt-item[data-id="${cmtActive}"]`);
+      const cid = el.dataset.cid;
+      if (cmtActive !== cid) {
+        cmtActive = cid;
+        setActiveComment(editor, cmtActive);
+        renderComments();
+      }
+      const item = document.querySelector(`#cmtList .cmt-item[data-id="${cid}"]`);
       if (item) item.scrollIntoView({ block: 'nearest' });
     }
   });

@@ -101,7 +101,7 @@ function wireChips() {
     }
     const needAudio = settings.soundOn || (settings.ambientOn && project);
     if (!needAudio) return;
-    if (!sounds.ctx || sounds.ctx.state !== 'running') sounds.warmUp(true);
+    sounds.warmUp(true);
     if (ambientNeedsRestart && settings.ambientOn && project) applyAmbient();
   };
   document.addEventListener('pointerdown', wakeAudio, true);

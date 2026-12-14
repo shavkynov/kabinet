@@ -74,64 +74,6 @@
     </div>
   </section>
 
-  <!-- Отдельное меню тем и бумаги (работает и на стартовом экране, и в проекте) -->
-  <div id="themePanel" class="panel" hidden>
-    <h3>Темы</h3>
-    <button type="button" class="theme-card theme-card-sys" data-theme-pick="system" aria-pressed="false">
-      <span class="th-chip th-chip-sys" aria-hidden="true"></span>
-      <span class="th-lbl">Как в системе</span>
-    </button>
-    <p class="subhead">Светлые</p>
-    <div class="theme-grid">
-      <button type="button" class="theme-card" data-theme-pick="light" aria-pressed="false" style="--c-side:#ebe8e1;--c-paper:#fbfaf7;--c-accent:#7a5c3e"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Бумага</span></button>
-      <button type="button" class="theme-card" data-theme-pick="light-sepia" aria-pressed="false" style="--c-side:#e4d7be;--c-paper:#f6eedc;--c-accent:#7d491d"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Сепия</span></button>
-      <button type="button" class="theme-card" data-theme-pick="light-snow" aria-pressed="false" style="--c-side:#e8ecf0;--c-paper:#fbfcfd;--c-accent:#35648f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Снежная</span></button>
-      <button type="button" class="theme-card" data-theme-pick="light-sage" aria-pressed="false" style="--c-side:#e4e9de;--c-paper:#f9fbf6;--c-accent:#4a6c3f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Шалфей</span></button>
-      <button type="button" class="theme-card" data-theme-pick="light-sand" aria-pressed="false" style="--c-side:#ece4d4;--c-paper:#fcf8ef;--c-accent:#8a5d24"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Песок</span></button>
-      <button type="button" class="theme-card" data-theme-pick="light-rose" aria-pressed="false" style="--c-side:#ece4e4;--c-paper:#fcf9f9;--c-accent:#92454f"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Пудра</span></button>
-    </div>
-    <p class="subhead">Тёмные</p>
-    <div class="theme-grid">
-      <button type="button" class="theme-card" data-theme-pick="dark" aria-pressed="false" style="--c-side:#171614;--c-paper:#232220;--c-accent:#c9a27a"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Тёплая тьма</span></button>
-      <button type="button" class="theme-card" data-theme-pick="dark-oled" aria-pressed="false" style="--c-side:#08090a;--c-paper:#121316;--c-accent:#cfa46e"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Чернильная ночь</span></button>
-      <button type="button" class="theme-card" data-theme-pick="dark-graphite" aria-pressed="false" style="--c-side:#161718;--c-paper:#242527;--c-accent:#7fa6d6"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Графит</span></button>
-      <button type="button" class="theme-card" data-theme-pick="dark-forest" aria-pressed="false" style="--c-side:#121613;--c-paper:#1f2521;--c-accent:#8bb37a"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Лес</span></button>
-      <button type="button" class="theme-card" data-theme-pick="dark-midnight" aria-pressed="false" style="--c-side:#10121a;--c-paper:#1b1e2a;--c-accent:#9aa6e8"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Полночь</span></button>
-      <button type="button" class="theme-card" data-theme-pick="dark-ember" aria-pressed="false" style="--c-side:#17120f;--c-paper:#262019;--c-accent:#d19a66"><span class="th-chip" aria-hidden="true"></span><span class="th-lbl">Кофе</span></button>
-    </div>
-    <select id="setTheme" aria-label="Тема" hidden>
-      <option value="system">Как в системе</option>
-      <option value="light">Бумага</option>
-      <option value="light-sepia">Сепия</option>
-      <option value="light-snow">Снежная</option>
-      <option value="light-sage">Шалфей</option>
-      <option value="light-sand">Песок</option>
-      <option value="light-rose">Пудра</option>
-      <option value="dark">Тёплая тьма</option>
-      <option value="dark-oled">Чернильная ночь</option>
-      <option value="dark-graphite">Графит</option>
-      <option value="dark-forest">Лес</option>
-      <option value="dark-midnight">Полночь</option>
-      <option value="dark-ember">Кофе</option>
-    </select>
-    <h3>Бумага</h3>
-    <div class="row">
-      <label for="setPaper">Бумага</label>
-      <select id="setPaper">
-        <option value="none">Гладкая</option>
-        <option value="grain">Зернистая</option>
-        <option value="warm">Тёплая, зернистая</option>
-      </select>
-    </div>
-    <div class="row">
-      <label for="setGrain">Зернистость</label>
-      <div class="ctl">
-        <input id="setGrain" type="range" min="0" max="100" step="1">
-        <input id="numGrain" class="num" type="text" inputmode="decimal" autocomplete="off" aria-label="Зернистость, число">
-      </div>
-    </div>
-  </div>
-
   <!-- Рабочий экран -->
   <section id="workspace" class="screen" hidden>
     <aside id="sidebar">
@@ -187,16 +129,13 @@
       </div>
       <div id="sideDock">
         <section class="sec" data-sec="trash">
-          <div class="sec-head" role="button" tabindex="0" aria-expanded="true" title="Свернуть / развернуть">
+          <div class="sec-head" role="button" tabindex="0" aria-expanded="false" title="Свернуть / развернуть">
             <span class="chev" aria-hidden="true"></span><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6.4 4.5V3h3.2v1.5M4.4 4.5l.6 8.5h6l.6-8.5"/></svg></span><span class="sec-name">Корзина</span><span id="trashCount" class="badge" hidden></span>
-            
+            <button id="btnEmptyTrash" type="button" class="side-plus trash-clear-btn" title="Очистить корзину" aria-label="Очистить корзину" hidden><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.2h8.5M2.5 7.8h6M2.5 11.4h4.5M10.2 9.2l3.3 3.3M13.5 9.2l-3.3 3.3"/></svg></button>
           </div>
           <div class="sec-body">
             <div id="trashList" class="list" tabindex="0" aria-label="Корзина"></div>
-            <div class="side-foot two">
-              <button id="btnRestore" type="button" class="link">Вернуть</button>
-              <button id="btnEmptyTrash" type="button" class="link">Очистить корзину</button>
-            </div>
+            <div id="trashEmpty" class="trash-empty" hidden>Корзина пуста</div>
           </div>
         </section>
       </div>

@@ -50,9 +50,13 @@ const rdir = path.join(root, 'renderer');
 const modules = fs.readdirSync(rdir).filter((f) => f.endsWith('.js'));
 for (const f of modules) syntax(path.join(rdir, f), true);
 
-// id в коде должны быть в index.html
+// id в коде должны быть в index.html и не повторяться
 const html = fs.readFileSync(path.join(rdir, 'index.html'), 'utf8');
-const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+const ids = new Set();
+for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+  if (ids.has(m[1])) fail(`renderer/index.html: повторяющийся id="#${m[1]}"`);
+  ids.add(m[1]);
+}
 const mdir = path.join(root, 'mobile');
 const appDir = path.join(rdir, 'app');
 const appParts = fs.readdirSync(appDir).filter((f) => f.endsWith('.js')).sort();

@@ -3,6 +3,7 @@
 const LIST_KEY = { character: 'characters', place: 'places', item: 'items', note: 'notes' };
 const TRASH_ICON = { chapter: '📄', character: '👤', place: '📍', item: '🗝', note: '📝' };
 let trashSel = null; // выбранная в корзине запись (tid)
+const trashPicked = new Set(); // отмеченные пунктом «Выбрать» записи в корзине
 const MARKER_COLORS = { green: '#2fb344', red: '#e5484d', orange: '#f59f00' };
 
 let chapterListCtl = null;
@@ -48,12 +49,19 @@ function updateAllSelections() {
 }
 
 function refreshLists() {
+  const trashItems = (project && project.trash) || [];
+  const validTids = new Set(trashItems.map((e) => e.tid));
+  for (const tid of [...trashPicked]) if (!validTids.has(tid)) trashPicked.delete(tid);
+  if (trashSel && !validTids.has(trashSel)) trashSel = null;
   fillP2Select();
   allListCtls().forEach((c) => c && c.render());
   updateNoteTitle();
-  const n = (project && project.trash ? project.trash.length : 0);
+  const n = trashItems.length;
   $('#trashCount').textContent = String(n);
   $('#trashCount').hidden = n === 0;
+  $('#btnEmptyTrash').hidden = n === 0;
+  $('#trashList').hidden = n === 0;
+  $('#trashEmpty').hidden = n > 0;
 }
 
 function listCtl(kind) {

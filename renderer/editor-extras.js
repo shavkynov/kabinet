@@ -1,9 +1,10 @@
 // Расширения редактора: подсветка совпадений поиска по главе и режим «Фокус на абзаце».
 
 import { Extension } from '@tiptap/core';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { findInText } from '../src/chapter-search.js';
+import { wordBoundsInDoc } from '../src/word-select.js';
 import { isBig, lazyView } from './lazy.js';
 
 export const searchHlKey = new PluginKey('searchHighlight');
@@ -206,4 +207,66 @@ export function refreshParaFocus(editor) {
   if (editor && editor.view) {
     editor.view.dispatch(editor.state.tr.setMeta(paraFocusKey, 1).setMeta('addToHistory', false));
   }
+}
+
+/** Выделяет слово при двойном клике, минуя сбой границ inline-декораций в WebKit. */
+export function handleWordDoubleClick(view, pos, event, lang = 'ru') {
+  if (!view || !event || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
+  const coords = typeof event.clientX === 'number' && typeof event.clientY === 'number'
+    ? { left: event.clientX, top: event.clientY }
+    : null;
+  const atCoords = coords && typeof view.posAtCoords === 'function' ? view.posAtCoords(coords) : null;
+  const probePos = atCoords && typeof atCoords.pos === 'number' ? atCoords.pos : pos;
+  let base = wordBoundsInDoc(view.state.doc, probePos, lang);
+  if (!base && probePos !== pos && typeof pos === 'number') {
+    base = wordBoundsInDoc(view.state.doc, pos, lang);
+  }
+  if (!base && event.target && event.target.closest && typeof view.posAtDOM === 'function') {
+    const inlineEl = event.target.closest('.an, .cmt, .lt-issue, .name-link, .sr-hit, .sr-cur, [spellcheck="false"]');
+    if (inlineEl && view.dom && view.dom.contains(inlineEl)) {
+      try {
+        base = wordBoundsInDoc(view.state.doc, view.posAtDOM(inlineEl, 0), lang);
+      } catch { /* узел уже перерисован */ }
+    }
+  }
+  if (!base) return false;
+
+  const { doc } = view.state;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, base.from, base.to)));
+  if (typeof view.hasFocus === 'function' && !view.hasFocus() && typeof view.focus === 'function') view.focus();
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && coords) {
+    const startDoc = doc;
+    const startX = coords.left;
+    const startY = coords.top;
+    let dragging = false;
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+    };
+    const onMove = (ev) => {
+      if (view.isDestroyed || !view.state.doc.eq(startDoc) || (typeof ev.buttons === 'number' && (ev.buttons & 1) === 0)) {
+        cleanup();
+        return;
+      }
+      if (!dragging && Math.abs(ev.clientX - startX) <= 3 && Math.abs(ev.clientY - startY) <= 3) return;
+      dragging = true;
+      ev.preventDefault();
+      const cur = typeof view.posAtCoords === 'function' ? view.posAtCoords({ left: ev.clientX, top: ev.clientY }) : null;
+      if (!cur) return;
+      const w = wordBoundsInDoc(view.state.doc, cur.pos, lang);
+      const tFrom = w ? w.from : cur.pos;
+      const tTo = w ? w.to : cur.pos;
+      const [anchor, head] = tFrom < base.from ? [base.to, tFrom] : [base.from, tTo];
+      if (view.state.selection.anchor !== anchor || view.state.selection.head !== head) {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)));
+      }
+    };
+    const onUp = () => cleanup();
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
+  }
+  return true;
 }

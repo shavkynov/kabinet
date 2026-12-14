@@ -19,7 +19,7 @@ import { createDocumentSnapshot, findingsToRanges } from '../src/style-engine/pm
 import { buildLinguisticBlocks } from '../src/style-engine/linguistic.js';
 import { Typography, fixDocTypography } from './typo.js';
 import { AlignParagraph, KabinetRule, toggleAlign } from './align.js';
-import { SearchHighlight, setSearchHighlight, clearSearchHighlight, getSearchHighlightState, ParaFocus, refreshParaFocus } from './editor-extras.js';
+import { SearchHighlight, setSearchHighlight, clearSearchHighlight, getSearchHighlightState, ParaFocus, refreshParaFocus, handleWordDoubleClick } from './editor-extras.js';
 import { Slice, Fragment } from '@tiptap/pm/model';
 import { isOfficeHtml, officeTextToParagraphs, pasteAsParagraphs } from '../src/paste.js';
 import { clipboardPlain } from '../src/clip.js';

@@ -219,6 +219,8 @@ function enterProject(proj) {
   dirtyId = null;
   dirtyKind = null;
   for (const k of Object.keys(lastSelected)) lastSelected[k] = null;
+  trashSel = null;
+  trashPicked.clear();
   closeMenu();
   closeSettings();
   applyAmbient();

@@ -186,7 +186,7 @@ function wireMobile() {
   let mobCloseTimer = 0;
   $('#sidebar').addEventListener('click', (e) => {
     if (MOB.drawer !== 'l') return;
-    if (!e.target.closest('.ch') || e.target.closest('input')) return;
+    if (!e.target.closest('.ch') || e.target.closest('input, #trashList')) return;
     clearTimeout(mobCloseTimer);
     mobCloseTimer = setTimeout(() => {
       if (MOB.drawer === 'l' && !$('#sidebar').querySelector('input.rename, input.inline-rename')) closeDrawers();

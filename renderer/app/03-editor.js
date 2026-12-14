@@ -40,6 +40,8 @@ function clipboardText(slice, view) {
   return clipboardPlain(blocks, { indent: settings.para === 'indent' });
 }
 
+const handleEditorDoubleClick = (view, pos, event) => handleWordDoubleClick(view, pos, event, LANG);
+
 function initEditor() {
   editor = new Editor({
     element: $('#editor'),
@@ -61,7 +63,7 @@ function initEditor() {
     ],
     content: '',
     editable: false,
-    editorProps: { handlePaste: handleOfficePaste, clipboardTextSerializer: clipboardText },
+    editorProps: { handlePaste: handleOfficePaste, clipboardTextSerializer: clipboardText, handleDoubleClick: handleEditorDoubleClick },
     onUpdate: () => {
       scheduleTense();
       scheduleRhythm();

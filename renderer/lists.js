@@ -6,7 +6,7 @@
 const AUTO_TITLE = /^(Глава|Рассказ|Chapter|Story) \d+$/;
 
 export function createList(opts) {
-  const { el, numbered = false, showNumbers = () => true, reorderable = true } = opts;
+  const { el, numbered = false, showNumbers = () => true, reorderable = true, renameable = true } = opts;
   let drag = null;
   let suppressClickUntil = 0;
   let activeRename = null; // { kind: 'item' | 'group', key, input, abort }
@@ -188,9 +188,10 @@ export function createList(opts) {
   function updateSelection() {
     const sel = opts.getSelectedId();
     for (const row of el.querySelectorAll('.ch')) {
-      const on = row.dataset.id === sel;
+      const on = opts.isSelected ? !!opts.isSelected(row.dataset.id) : row.dataset.id === sel;
       row.classList.toggle('selected', on);
-      if (on) {
+      if (opts.isPicked) row.classList.toggle('picked', !!opts.isPicked(row.dataset.id));
+      if (on && (!opts.isSelected || row.dataset.id === sel)) {
         const grp = row.closest('.list-group');
         if (grp && grp.classList.contains('collapsed') && !opts.preserveCollapsed) {
           // Если выбрали свёрнутую строку извне, оставляем свернутой до явного открытия; scrollIntoView только если видима.
@@ -364,21 +365,23 @@ export function createList(opts) {
       opts.onOpen(item.id);
       if (e.detail < 2) el.focus();
     });
-    row.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      startRename(row, item);
-    });
-    row.addEventListener('pointerup', (e) => {
-      if (e.pointerType !== 'touch' || e.isPrimary === false || row.querySelector('input')) return;
-      const now = Date.now();
-      const key = `row:${item.id}`;
-      if (lastTouchTap && lastTouchTap.key === key && now - lastTouchTap.t <= 360 && Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y) < 26) {
-        lastTouchTap = null;
+    if (renameable) {
+      row.addEventListener('dblclick', (e) => {
+        e.preventDefault();
         startRename(row, item);
-      } else {
-        lastTouchTap = { key, t: now, x: e.clientX, y: e.clientY };
-      }
-    });
+      });
+      row.addEventListener('pointerup', (e) => {
+        if (e.pointerType !== 'touch' || e.isPrimary === false || row.querySelector('input')) return;
+        const now = Date.now();
+        const key = `row:${item.id}`;
+        if (lastTouchTap && lastTouchTap.key === key && now - lastTouchTap.t <= 360 && Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y) < 26) {
+          lastTouchTap = null;
+          startRename(row, item);
+        } else {
+          lastTouchTap = { key, t: now, x: e.clientX, y: e.clientY };
+        }
+      });
+    }
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       opts.onContext(item, e.clientX, e.clientY);
@@ -493,6 +496,7 @@ export function createList(opts) {
   }
 
   function renameById(id) {
+    if (!renameable) return;
     const row = [...el.querySelectorAll('.ch')].find((r) => r.dataset.id === id);
     const item = items().find((c) => c.id === id);
     if (!row || !item) return;
@@ -532,11 +536,18 @@ export function createList(opts) {
         if (!e.repeat) opts.onDelete();
         break;
       case 'F2': {
+        if (!renameable) break;
         e.preventDefault();
         const id = opts.getSelectedId();
         if (id) renameById(id);
         break;
       }
+      case 'Escape':
+        if (opts.onEscape && opts.onEscape()) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        break;
       case 'Tab':
         if (!e.shiftKey && opts.onTab && opts.onTab()) e.preventDefault();
         break;
