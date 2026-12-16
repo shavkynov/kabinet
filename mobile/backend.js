@@ -174,6 +174,7 @@ function createBackend(host, { session } = {}) {
     clearInterval(folder.lockTimer);
     folder.pushTimer = folder.pullTimer = folder.lockTimer = folder.retryTimer = folder.soonTimer = null;
     folder.failures = 0;
+    folder.lockPaused = false;
     if (folder.unwatch) { try { folder.unwatch(); } catch { /* подписка уже снята */ } folder.unwatch = null; }
     folder.pending.clear();
     folder.sync = null;
@@ -217,11 +218,22 @@ function createBackend(host, { session } = {}) {
   // Замок «проект открыт на другом устройстве» пишем сразу в внешнюю папку: на компьютере
   // его читает main.js. В локальном проекте замок не нужен, а в папке он и должен лежать.
   async function writeFolderLock() {
-    if (!folder.uri || !host.folder) return;
+    if (!folder.uri || !host.folder || folder.lockPaused) return;
     try {
       const data = new TextEncoder().encode(JSON.stringify({ device: deviceId(), time: Date.now() }));
       await host.folder.adapter(folder.uri).write(cloud.LOCK_FILE, data);
     } catch (err) { console.error('folder lock:', err); }
+  }
+
+  /** Приложение ушло в фон: замок снимаем, чтобы закрытый телефон не выглядел «открытым» ещё три минуты. */
+  async function pauseFolderLock() {
+    folder.lockPaused = true;
+    await releaseFolderLock();
+  }
+  /** Вернулись в приложение: замок снова пишется. */
+  function resumeFolderLock() {
+    folder.lockPaused = false;
+    writeFolderLock();
   }
 
   async function releaseFolderLock() {
@@ -747,9 +759,7 @@ function createBackend(host, { session } = {}) {
       const bytes = await host.folder.adapter(folder.uri).read(cloud.LOCK_FILE);
       if (!bytes) return null;
       const raw = JSON.parse(new TextDecoder().decode(bytes));
-      if (!raw || typeof raw.device !== 'string' || !Number.isFinite(raw.time)) return null;
-      if (raw.device === deviceId()) return null;
-      return Date.now() - raw.time < cloud.LOCK_FRESH_MS ? raw : null;
+      return cloud.foreignLock(raw, deviceId(), Date.now());
     } catch { return null; }
   }
 
@@ -1286,6 +1296,8 @@ function createBackend(host, { session } = {}) {
     folderStatus,
     flushFolder,
     syncSoon,
+    pauseFolderLock,
+    resumeFolderLock,
     listCopies,
     restoreCopy,
     hasProject: () => !!currentDir,

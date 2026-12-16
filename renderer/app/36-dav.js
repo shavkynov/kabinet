@@ -350,7 +350,7 @@ function wireDav() {
       refreshCloudState();
       return;
     }
-    if (e.type === 'conflict') setStatus('error', t('Этот текст изменили на другом устройстве. Чужая версия сохранена в папке «Конфликты».'));
+    if (e.type === 'conflict') setStatus('ok', t('Этот текст изменили на другом устройстве. Чужая версия сохранена в папке «Конфликты».'));
     else if (e.type === 'error' && e.message !== DAV.lastError) {
       DAV.lastError = e.message;
       setStatus('error', t('Синхронизация: {0}', tdom(e.message)));

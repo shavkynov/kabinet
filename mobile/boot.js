@@ -419,12 +419,14 @@ function showFatal(err) {
     };
     window.addEventListener('pagehide', () => { save(); });
     window.addEventListener('beforeunload', () => { fs.flush(); save(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); be.autoBackup(); } });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { save(); be.autoBackup(); be.pauseFolderLock().catch(() => {}); } else be.resumeFolderLock();
+    });
     setInterval(() => be.autoBackup(), 20 * 60 * 1000);
 
     if (native) {
-      App.addListener('pause', save);
-      App.addListener('resume', () => be.syncSoon());
+      App.addListener('pause', () => { save(); be.pauseFolderLock().catch(() => {}); });
+      App.addListener('resume', () => { be.resumeFolderLock(); be.syncSoon(); });
       App.addListener('backButton', () => {
         const handled = window.kabinetMobile && window.kabinetMobile.back();
         if (!handled) App.minimizeApp();
