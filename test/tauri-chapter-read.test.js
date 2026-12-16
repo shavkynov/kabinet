@@ -8,7 +8,7 @@ const vm = require('node:vm');
 function fixture(failRead) {
   const errors = [], statuses = [], rendered = [];
   const context = {
-    currentId: 'aaaaaa', currentKind: 'chapter', openToken: 0, dirty: false, noteId: null,
+    rememberLastChapter: () => {}, currentId: 'aaaaaa', currentKind: 'chapter', openToken: 0, dirty: false, noteId: null,
     project: { name: 'Проверка', chapters: [{ id: 'aaaaaa', title: 'Первая' }, { id: 'bbbbbb', title: 'Вторая' }] },
     console, setTimeout, clearTimeout, SAVE_DELAY_MS: 1000,
     flush: async () => true,

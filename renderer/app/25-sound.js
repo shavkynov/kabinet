@@ -159,6 +159,7 @@ function wireChrome() {
   bindSetting('#setTypeAnim', 'typeAnim', (el) => el.checked);
   bindSetting('#setChromeFade', 'chromeFade', (el) => el.checked);
   bindSetting('#setSearchEngine', 'searchEngine', (el) => el.value);
+  bindSetting('#setStartScreen', 'startScreen', (el) => el.value);
   bindSetting('#setMarks', 'marks', (el) => el.checked);
   bindSetting('#setMarksSpaces', 'marksSpaces', (el) => el.checked);
   $('#btnFixTypo').addEventListener('click', fixChapterTypography);

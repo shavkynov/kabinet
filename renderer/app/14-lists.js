@@ -110,6 +110,7 @@ async function openDoc(kind, id, keepView) {
     currentKind = kind;
     currentId = id;
     lastSelected[kind] = id;
+    if (kind === 'chapter' && project) rememberLastChapter(project.name, id);
     closeGoalPop();
     if (isTextKind(kind)) {
       setEditorContent(text, true, keepView);

@@ -209,6 +209,20 @@ async function leaveProject() {
   await showStart();
 }
 
+const LAST_CHAPTER_KEY = 'kabinet.lastChapter';
+function lastChapterOf(name) {
+  try {
+    const map = JSON.parse(localStorage.getItem(LAST_CHAPTER_KEY) || '{}');
+    return map && typeof map[name] === 'string' ? map[name] : null;
+  } catch { return null; }
+}
+function rememberLastChapter(name, id) {
+  try {
+    const map = JSON.parse(localStorage.getItem(LAST_CHAPTER_KEY) || '{}');
+    localStorage.setItem(LAST_CHAPTER_KEY, JSON.stringify(rememberChapter(map, name, id)));
+  } catch { /* хранилище недоступно: просто не запомним */ }
+}
+
 function enterProject(proj) {
   project = proj;
   renderSkip();
@@ -243,11 +257,13 @@ function enterProject(proj) {
   showScreen('workspace');
   refreshSaveState();
   refreshLists();
-  if (proj.chapters.length > 0) {
-    openDoc('chapter', proj.chapters[0].id);
+  const target = startTarget(settings.startScreen, proj.chapters, lastChapterOf(proj.name));
+  if (target && target.chapterId) {
+    openDoc('chapter', target.chapterId);
   } else {
     showNothing();
   }
+  if (target && target.board) openBoard();
   $('#chapterList').focus();
   layoutGoal();
 }

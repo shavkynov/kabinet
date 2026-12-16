@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 test('numbering preference defaults off, loads booleans, ignores invalid values', () => {
   for (const value of [undefined, false, true, 'true', 1]) {
-    const context = { LANG: 'ru', DEFAULT_FILLERS: { ru: [] }, cleanFillerList: (v) => v, AN_CATS: [], AMBIENTS: {}, isEngine: () => false, isTheme: () => false, localStorage: { getItem: () => JSON.stringify({ exportNumbers: value }) } };
+    const context = { LANG: 'ru', DEFAULT_FILLERS: { ru: [] }, cleanFillerList: (v) => v, AN_CATS: [], AMBIENTS: {}, isEngine: () => false, isStart: () => false, isTheme: () => false, localStorage: { getItem: () => JSON.stringify({ exportNumbers: value }) } };
     vm.runInNewContext(read('renderer/app/21-look.js') + '\nresult = loadSettings().exportNumbers;', context);
     assert.equal(context.result, value === true);
   }

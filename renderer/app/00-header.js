@@ -25,6 +25,7 @@ import { isOfficeHtml, officeTextToParagraphs, pasteAsParagraphs } from '../src/
 import { clipboardPlain } from '../src/clip.js';
 import { isTheme } from '../src/themes.js';
 import { isEngine } from '../src/searchengines.js';
+import { isStart, startTarget, rememberChapter } from '../src/start-screen.js';
 import { authorSheets } from '../src/terms.js';
 import { DEFAULT_FILLERS, cleanFiller, cleanFillerList, skipKey } from '../src/editing.js';
 import { writingDay, loadStreak, recordTypedWords, setDailyGoal, toggleRestDay, computeStreak, createWordTracker, trackDocDelta, renameTrackedProject, MIN_GOAL, MAX_GOAL } from '../src/streak.js';

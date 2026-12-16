@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = {
   marks: false,       // показ скрытых символов (¶, неразрывные пробелы, табуляции)
   marksSpaces: false, // ...и обычных пробелов
   customIcons: [], // резерв миграции старых версий (актуальный набор хранится в project.customIcons)
+  startScreen: 'last', // что открывать при входе в проект: 'last' последняя глава, 'board' доска глав, 'first' первая глава
   searchEngine: LANG === 'en' ? 'google' : 'yandex', // «Искать в интернете» в меню правой кнопки
   typeAnim: true,   // плавное появление набираемых букв
   chromeFade: true, // кнопки по краям окна гаснут, пока печатаете
@@ -108,6 +109,7 @@ function loadSettings() {
     if (typeof raw.typeAnim === 'boolean') s.typeAnim = raw.typeAnim;
     if (typeof raw.chromeFade === 'boolean') s.chromeFade = raw.chromeFade;
     if (isEngine(raw.searchEngine)) s.searchEngine = raw.searchEngine;
+    if (isStart(raw.startScreen)) s.startScreen = raw.startScreen;
     if (Array.isArray(raw.customIcons)) s.customIcons = cleanIconList(raw.customIcons); // резерв миграции старых настроек
     if (typeof raw.marks === 'boolean') s.marks = raw.marks;
     if (typeof raw.marksSpaces === 'boolean') s.marksSpaces = raw.marksSpaces;
@@ -230,6 +232,7 @@ function applySettings() {
   $('#setChromeFade').checked = settings.chromeFade;
   if (!settings.chromeFade) document.body.classList.remove('typing');
   $('#setSearchEngine').value = settings.searchEngine;
+  if ($('#setStartScreen')) $('#setStartScreen').value = settings.startScreen;
   $('#setMarks').checked = settings.marks;
   $('#setMarksSpaces').checked = settings.marksSpaces;
   $('#setMarksSpaces').disabled = !settings.marks;
