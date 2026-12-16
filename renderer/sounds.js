@@ -118,15 +118,18 @@ export class TypeSounds {
 
   setProfile(name) {
     this.profile = Object.hasOwn(PROFILES, name) ? name : 'typewriter';
+    if (this.native) this.native.dirty();
   }
 
   /** Какая запись играет для клавиши: 'default' (синтез), '*' (любая из загруженных) или имя файла. */
   setKeySel(kind, sel) {
     if (Object.hasOwn(this.keyBuf, kind)) this.keySel[kind] = sel || 'default';
+    if (this.native) this.native.dirty();
   }
 
   setKeyFiles(kind, items) {
     if (Object.hasOwn(this.keyBuf, kind)) this.keyBuf[kind] = items;
+    if (this.native) this.native.dirty();
   }
 
   /** Байты файла -> AudioBuffer (без создания преждевременного AudioContext на старте). */
@@ -459,6 +462,7 @@ export class TypeSounds {
     const now = performance.now();
     if (now - this.last < 18) return; // не чаще ~50 звуков в секунду
     this.last = now;
+    if (this.native && this.native.play(kind, this.volume)) return;
     const ctx = this._ensure(0, true);
     if (!ctx) return;
     if (ctx.state === 'running') {

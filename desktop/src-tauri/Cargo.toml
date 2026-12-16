@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde_json = { version = "1", features = ["preserve_order"] }
 rand = "0.8"
+base64 = "0.22"
 rfd = "0.15"
 url = "2"
 tauri-plugin-deep-link = "2"
@@ -28,6 +29,8 @@ keyring = { version = "3", features = ["windows-native"] }
 windows = { version = "0.62", features = ["Win32_Globalization", "Win32_System_Com"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Звук клавиш через CoreAudio (см. native_sound.rs). Декодеры не нужны: окно присылает готовый PCM.
+rodio = { version = "0.20", default-features = false }
 keyring = { version = "3", features = ["apple-native"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSpellChecker"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSRange"] }

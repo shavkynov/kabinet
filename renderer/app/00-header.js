@@ -2,6 +2,7 @@ import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from 'tiptap-markdown';
 import { TypeSounds } from './sounds.js';
+import { createNativeSound } from './nativesound.js';
 import { Ambient, AMBIENTS } from './ambient.js';
 import { createList } from './lists.js';
 import { createCardView } from './cards.js';
@@ -33,6 +34,7 @@ import { CHALLENGES, CHALLENGE_ORDER, getPreset, formatClock, formatElapsed, cre
 
 const api = window.kabinet;
 const sounds = new TypeSounds();
+sounds.native = createNativeSound(sounds, api);
 const ambient = new Ambient(sounds);
 const $ = (sel) => document.querySelector(sel);
 

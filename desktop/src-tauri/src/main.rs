@@ -10,6 +10,7 @@ use kabinet_core::check::CheckApi;
 use kabinet_core::media;
 use kabinet_core::stats;
 mod spell;
+mod native_sound;
 use kabinet_core::http::{Http, Retrying, UreqHttp};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -556,6 +557,29 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
     let a = &args;
     let dav: Arc<DavApi> = dav.inner().clone();
     match channel.as_str() {
+        // Звук клавиш через системный вывод (macOS). Любая ошибка означает «окну остаться на Web Audio».
+        "sound:nativeInit" => Ok(match app.state::<native_sound::NativeSound>().init() {
+            Ok(()) => json!({ "ok": true }),
+            Err(e) => { applog::warn(format!("системный звук недоступен: {}", e)); json!({ "ok": false, "error": e }) }
+        }),
+        "sound:nativeBank" => {
+            let kind = arg_str(a, 0)?;
+            let list = a.get(1).and_then(|v| v.as_array()).ok_or("Нет списка звуков.")?;
+            let mut variants = Vec::with_capacity(list.len());
+            for item in list {
+                let pair = item.as_array().filter(|p| p.len() == 2).ok_or("Звук задан неверно.")?;
+                let rate = pair[0].as_u64().ok_or("Не указана частота звука.")?;
+                variants.push(native_sound::decode_variant(rate, pair[1].as_str().ok_or("Нет данных звука.")?)?);
+            }
+            app.state::<native_sound::NativeSound>().set_bank(&kind, variants)?;
+            Ok(json!(true))
+        }
+        "sound:nativePlay" => {
+            let kind = arg_str(a, 0)?;
+            let volume = a.get(1).and_then(|v| v.as_f64()).unwrap_or(0.6) as f32;
+            app.state::<native_sound::NativeSound>().play(&kind, volume)?;
+            Ok(json!(true))
+        }
         "style:parse" => {
             let text = arg_str(a, 0)?;
             let task_id = a.get(1).and_then(Value::as_u64).ok_or_else(|| "Не передан номер задачи.".to_string())?;
@@ -1076,6 +1100,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| { show_main(app); }))
         .plugin(tauri_plugin_deep_link::init())
         .manage(AppState::default())
+        .manage(native_sound::NativeSound::default())
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("safe-close")
             .on_event(|app, event| {
                 if let tauri::RunEvent::ExitRequested { api, .. } = event {
