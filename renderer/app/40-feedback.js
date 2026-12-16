@@ -43,6 +43,18 @@ function openFeedback() {
   text.focus();
 }
 
+async function openAbout() {
+  const dlg = $('#aboutDialog');
+  if (!dlg || dlg.open) return;
+  const logo = $('#aboutLogo');
+  const src = document.querySelector('.start-logo');
+  if (logo && src && !logo.firstChild) logo.innerHTML = src.outerHTML.replace(/\bsl(Bg|Sheet|Gold)\b/g, 'ab$1').replace('start-logo', '');
+  let v = '';
+  try { v = await api.appVersion(); } catch { /* версия не обязательна */ }
+  $('#aboutVer').textContent = v ? t('Версия {0}', v) : '';
+  dlg.showModal();
+}
+
 let updateCheckToken = 0;
 
 async function openUpdateCheck() {

@@ -80,6 +80,7 @@ function init() {
   if (api.onOpenBoard) api.onOpenBoard(() => { if (project) openBoard(); });
   if (api.onOpenStyle) api.onOpenStyle(() => { if (project) openPanel('style'); });
   if (api.onOpenChallenge) api.onOpenChallenge(() => { if (project) openChallengeDialog(); });
+  if (api.onOpenAbout) api.onOpenAbout(() => openAbout());
   if (api.onCheckUpdates) api.onCheckUpdates(() => { if (!(typeof isChallengeActive === 'function' && isChallengeActive())) openUpdateCheck(); });
   api.onToggleSound(() => toggleSound());
   api.onToggleAmbient(() => toggleAmbient());

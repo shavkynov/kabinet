@@ -335,12 +335,7 @@ fn on_menu(app: &tauri::AppHandle, id: &str) {
     match id {
         "lang:ru" => { let _ = app.emit("ui:setLang", "ru"); }
         "lang:en" => { let _ = app.emit("ui:setLang", "en"); }
-        "app:about" => {
-            let text = format!("Кабинет {}\n\nРедактор Александра Шавкунова", env!("CARGO_PKG_VERSION"));
-            tauri::async_runtime::spawn(async move {
-                rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Info).set_title("Кабинет").set_description(text).show().await;
-            });
-        }
+        "app:about" => { let _ = app.emit("ui:openAbout", ()); }
         "log:folder" => { if let Some(d) = applog::folder() { open_path(&d); } }
         "app:updates" => open_url("https://github.com/shavkynov/kabinet/releases"),
         "app:fullscreen" => toggle_fullscreen(&app),

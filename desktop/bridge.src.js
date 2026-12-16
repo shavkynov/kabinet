@@ -188,7 +188,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
     'onSetLang', 'onOpenCheck', 'onToggleSpell', 'onCheckProgress', 'onContextMenu', 'onToggleSidebar', 'onNewProject',
     'onOpenProject', 'onCloseProject', 'onRenameProject', 'onToggleTypewriter', 'onToggleParaFocus', 'onToggleMarks', 'onToggleFocus', 'onOpenSettings', 'onOpenThemes', 'onPickTheme',
     'onOpenSearch', 'onSaveNow', 'onOpenBoard', 'onOpenStyle', 'onOpenChallenge', 'onCheckUpdates', 'onExport', 'onImportFiles', 'onMenuBar', 'onExternalChange', 'onOpenTemplates', 'onBackupNow',
-    'onOpenBackups', 'onOpenFeedback', 'onOpenSync', 'onSyncNow', 'onDavEvent', 'onToggleSound', 'onToggleAmbient',
+    'onOpenAbout', 'onOpenBackups', 'onOpenFeedback', 'onOpenSync', 'onSyncNow', 'onDavEvent', 'onToggleSound', 'onToggleAmbient',
   ]) window.kabinet[name] = none;
   // Правая кнопка: системное меню окна (английское, без карточек и поиска) заменено меню приложения из renderer
   // (renderer/app/12-links.js, onNativeContext). Подсказок орфографии у системы здесь нет: слова проверяет сам Кабинет.
@@ -269,7 +269,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
   const MENU = {
     onOpenCheck: 'ui:openCheck', onToggleSpell: 'ui:toggleSpell', onToggleSidebar: 'ui:toggleSidebar', onNewProject: 'ui:newProject',
     onOpenProject: 'ui:openProject', onCloseProject: 'ui:closeProject', onRenameProject: 'ui:renameProject', onToggleTypewriter: 'ui:toggleTypewriter', onToggleParaFocus: 'ui:toggleParaFocus', onToggleMarks: 'ui:toggleMarks',
-    onToggleFocus: 'ui:toggleFocus', onOpenSettings: 'ui:openSettings', onOpenThemes: 'ui:openThemes', onOpenSearch: 'ui:openSearch', onSaveNow: 'ui:saveNow', onOpenBoard: 'ui:openBoard', onOpenStyle: 'ui:openStyle', onOpenChallenge: 'ui:openChallenge', onCheckUpdates: 'ui:checkUpdates', onExport: 'ui:export',
+    onToggleFocus: 'ui:toggleFocus', onOpenSettings: 'ui:openSettings', onOpenThemes: 'ui:openThemes', onOpenSearch: 'ui:openSearch', onSaveNow: 'ui:saveNow', onOpenBoard: 'ui:openBoard', onOpenStyle: 'ui:openStyle', onOpenChallenge: 'ui:openChallenge', onCheckUpdates: 'ui:checkUpdates', onOpenAbout: 'ui:openAbout', onExport: 'ui:export',
     onImportFiles: 'ui:importFiles', onOpenTemplates: 'ui:openTemplates', onBackupNow: 'ui:backupNow', onRestoreBackup: 'ui:restoreBackup', onOpenBackups: 'ui:openBackups', onOpenFeedback: 'ui:feedback',
     onOpenSync: 'ui:openSync', onSyncNow: 'ui:syncNow', onToggleSound: 'ui:toggleSound', onToggleAmbient: 'ui:toggleAmbient',
   };

@@ -1264,6 +1264,7 @@ function createBackend(host, { session } = {}) {
     onOpenStyle: on('ui:openStyle'),
     onOpenChallenge: on('ui:openChallenge'),
     onCheckUpdates: on('ui:checkUpdates'),
+    onOpenAbout: on('ui:openAbout'),
     onExport: on('ui:export'),
     onImportFiles: on('ui:importFiles'),
     onMenuBar: on('ui:menuBar'),

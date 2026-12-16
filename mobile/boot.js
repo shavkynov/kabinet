@@ -259,7 +259,7 @@ function buildMenu(be, hw) {
     { label: 'Русский', run: () => be.emit('ui:setLang', 'ru') },
     { label: 'English', run: () => be.emit('ui:setLang', 'en') },
     { sep: true },
-    { label: t('О программе «Кабинет»'), run: () => be.call('app:about') },
+    { label: t('О программе «Кабинет»'), run: go('ui:openAbout') },
     { label: t('Проверить обновления…'), run: go('ui:checkUpdates') },
     { label: t('Где взять новые версии…'), run: () => host.openUrl(GITHUB) },
   ];
