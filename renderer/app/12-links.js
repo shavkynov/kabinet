@@ -299,6 +299,20 @@ function getMarkdown() {
 // Подставляет текст главы так, чтобы он не считался правкой и не попадал в историю отмены.
 // keepView: тот же документ перечитан с диска (синхронизация, замена по проекту): положение листа и курсор остаются на месте,
 // иначе каждое такое обновление выбрасывало бы читателя в начало главы.
+/**
+ * Только что открыли документ: у «Машинки» сверху пустая половина окна, и начало текста стояло бы посреди листа.
+ * Прокручиваем эту пустоту, чтобы текст начинался сверху; по центру строка встанет, когда начнут печатать.
+ * Вызывать, когда лист уже показан: у скрытого листа прокручивать нечего.
+ */
+function startPaperAtTop() {
+  if (typeof twOn !== 'function' || !twOn()) return;
+  const area = $('#paper-area');
+  followCaret = false;
+  updateTwPad(); // отступ сверху считается от высоты окна; пока лист был скрыт, он остался нулевым
+  twTarget = Math.max(0, (parseFloat(getComputedStyle(area).paddingTop) || 0) - 18);
+  area.scrollTop = twTarget;
+}
+
 function setEditorContent(markdown, editable, keepView) {
   const area = $('#paper-area');
   const top = area.scrollTop;
@@ -323,6 +337,7 @@ function setEditorContent(markdown, editable, keepView) {
   if (window.__styleShadowReady) scheduleStyleShadow();
   area.scrollTop = keepView ? top : 0;
   if (keepView) twTarget = area.scrollTop; // «Машинка» не должна потом доезжать до старой цели
+
   updateToolbar();
   updateCounts(false); // новый текст: пересчёт без сигнала о цели
 }

@@ -123,6 +123,7 @@ async function openDoc(kind, id, keepView) {
       loadMentions();
     }
     updateCenter();
+    if (!keepView && isTextKind(kind)) startPaperAtTop();
     if (kind === 'chapter') loadChapMeta(id);
     else clearChapMeta();
     updateAllSelections();
