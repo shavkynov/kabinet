@@ -155,6 +155,25 @@ function computeStreak(rawState, now = new Date()) {
   };
 }
 
+/** Объединяет два сохранения серии (файл и localStorage): за каждый день берётся больший счёт, ничего не теряется. */
+function mergeStates(rawA, rawB) {
+  const a = normalizeState(rawA);
+  const b = normalizeState(rawB);
+  const newer = (Object.keys(a.days).length ? Object.keys(a.days).sort().pop() : '') >= (Object.keys(b.days).length ? Object.keys(b.days).sort().pop() : '') ? a : b;
+  const other = newer === a ? b : a;
+  const out = cloneState(newer);
+  for (const [iso, e] of Object.entries(other.days)) {
+    const cur = out.days[iso];
+    if (!cur) out.days[iso] = { ...e };
+    else {
+      cur.words = Math.max(cur.words, e.words);
+      if (e.rest === true) cur.rest = true;
+    }
+  }
+  out.best = Math.max(a.best, b.best);
+  return out;
+}
+
 function cloneState(state) {
   const days = {};
   for (const [k, v] of Object.entries(state.days)) days[k] = { ...v };
@@ -338,6 +357,7 @@ module.exports = {
   weekdayOf,
   clampGoal,
   normalizeState,
+  mergeStates,
   loadStreak,
   isRestDay,
   computeStreak,

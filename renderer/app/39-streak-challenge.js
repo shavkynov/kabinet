@@ -29,9 +29,46 @@ function readStreakState() {
   return streakCache;
 }
 
+// Копия данных лежит ещё и файлом в данных приложения (ПК), чтобы очистка хранилища окна не стирала серию.
+function kvSave(name, value) {
+  if (!api || typeof api.kvSet !== 'function') return;
+  try { Promise.resolve(api.kvSet(name, JSON.stringify(value))).catch(() => {}); } catch { /* ignore */ }
+}
+
 function writeStreakState(state) {
   streakCache = state;
   try { localStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+  kvSave('streak', state);
+}
+
+const CHALLENGE_RUNS_KEY = 'kabinet.challenges';
+let challengeRunsCache = null;
+
+function readChallengeRuns() {
+  if (challengeRunsCache) return challengeRunsCache;
+  let raw = null;
+  try { raw = localStorage.getItem(CHALLENGE_RUNS_KEY); } catch { /* ignore */ }
+  challengeRunsCache = loadRuns(raw);
+  return challengeRunsCache;
+}
+
+function writeChallengeRuns(list) {
+  challengeRunsCache = list;
+  try { localStorage.setItem(CHALLENGE_RUNS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+  kvSave('challenges', list);
+}
+
+/** При запуске: объединяет сохранённое в окне и в файле, чтобы ничего не потерялось ни с одной стороны. */
+async function hydrateStreakStorage() {
+  if (!api || typeof api.kvGet !== 'function') return;
+  try {
+    const fileStreak = await api.kvGet('streak');
+    const merged = fileStreak ? mergeStates(readStreakState(), loadStreak(fileStreak)) : readStreakState();
+    writeStreakState(merged);
+    const fileRuns = await api.kvGet('challenges');
+    writeChallengeRuns(fileRuns ? mergeRuns(readChallengeRuns(), fileRuns) : readChallengeRuns());
+    refreshStreakBadge();
+  } catch { /* останется то, что есть в окне */ }
 }
 
 function streakDaysForm(k) {
@@ -70,9 +107,13 @@ function refreshStreakBadge() {
 function renderStreakPop(precomputed) {
   const summary = precomputed || computeStreak(readStreakState());
   const n = (v) => v.toLocaleString(LOCALE);
-  $('#stStreakCur').textContent = `${n(summary.current)} ${streakDaysForm(summary.current)}`;
+  const pop = $('#streakPop');
+  pop.classList.toggle('met', summary.metToday);
+  pop.classList.toggle('alive', summary.current > 0);
+  $('#stStreakNum').textContent = n(summary.current);
+  $('#stStreakUnit').textContent = streakDaysForm(summary.current);
   $('#stStreakBest').textContent = t('Рекорд: {0}', n(summary.best));
-  $('#stTodayText').textContent = `${n(summary.todayWords)} / ${n(summary.goal)} ${wordsForm(summary.goal)}`;
+  $('#stTodayText').textContent = t('Сегодня {0} из {1} {2}', n(summary.todayWords), n(summary.goal), wordsForm(summary.goal));
   $('#stTodaySub').textContent = summary.metToday
     ? t('Цель на сегодня выполнена')
     : t('Осталось {0} {1}', n(summary.remaining), wordsForm(summary.remaining));
@@ -82,6 +123,9 @@ function renderStreakPop(precomputed) {
   const daysBox = $('#stDays');
   daysBox.textContent = '';
   for (const d of summary.last14) {
+    const wrap = document.createElement('div');
+    wrap.className = 'st-day-wrap';
+    if (d.today) wrap.classList.add('today');
     const cell = document.createElement('div');
     cell.className = 'st-day';
     if (d.met) cell.classList.add('met');
@@ -93,7 +137,12 @@ function renderStreakPop(precomputed) {
     const fillPct = d.goal > 0 ? Math.min(100, Math.round((d.words / d.goal) * 100)) : 0;
     bar.style.height = `${d.words > 0 ? Math.max(14, fillPct) : 0}%`;
     cell.append(bar);
-    daysBox.append(cell);
+    const lbl = document.createElement('span');
+    lbl.className = 'st-dl';
+    const short = STREAK_WEEKDAYS.find((x) => x.wd === d.weekday);
+    lbl.textContent = short ? t(short.label) : '';
+    wrap.append(cell, lbl);
+    daysBox.append(wrap);
   }
 
   document.querySelectorAll('#stGoalPresets button[data-goal]').forEach((b) => {
@@ -213,6 +262,79 @@ function formatChallengeDuration(ms) {
   return `${s} ${t('с')}`;
 }
 
+let challengeTab = 'new';
+
+function challengeKindName(kind) {
+  const cfg = CHALLENGES[kind];
+  return cfg ? t(cfg.name) : kind;
+}
+
+function renderChallengeHistory() {
+  const n = (v) => v.toLocaleString(LOCALE);
+  const runs = readChallengeRuns();
+  const sum = summarizeRuns(runs);
+  const stats = $('#chHistStats');
+  const list = $('#chHistList');
+  stats.textContent = '';
+  list.textContent = '';
+  if (!runs.length) {
+    const e = document.createElement('div');
+    e.className = 'ch-hempty';
+    e.textContent = t('Здесь появятся ваши вызовы. Начните первый на вкладке «Новый вызов».');
+    list.append(e);
+    return;
+  }
+  const hours = sum.workMs / 3600000;
+  const cells = [
+    [n(sum.total), t('вызовов')],
+    [n(sum.won), t('выполнено')],
+    [n(sum.words), t('слов')],
+    [hours >= 1 ? hours.toLocaleString(LOCALE, { maximumFractionDigits: 1 }) : n(Math.round(sum.workMs / 60000)), hours >= 1 ? t('часов') : t('минут')],
+  ];
+  for (const [v, l] of cells) {
+    const c = document.createElement('div');
+    c.className = 'ch-hstat';
+    const b = document.createElement('b');
+    b.textContent = v;
+    const sp = document.createElement('span');
+    sp.textContent = l;
+    c.append(b, sp);
+    stats.append(c);
+  }
+  for (const r of runs.slice(-12).reverse()) {
+    const row = document.createElement('div');
+    row.className = 'ch-hrow';
+    const d = document.createElement('span');
+    d.className = 'd';
+    d.textContent = new Date(r.at).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
+    const what = document.createElement('span');
+    what.textContent = `${challengeKindName(r.kind)} · ${t(r.preset)}`;
+    const badge = document.createElement('span');
+    badge.className = `ch-badge ${r.status}`;
+    badge.textContent = r.status === 'won' ? t('выполнен') : r.status === 'failed' ? t('не пройден') : t('прерван');
+    what.append(badge);
+    const w = document.createElement('span');
+    w.className = 'w';
+    w.textContent = `${n(r.words)} ${wordsForm(r.words)}`;
+    row.append(d, what, w);
+    list.append(row);
+  }
+}
+
+function setChallengeTab(tab) {
+  challengeTab = tab === 'hist' ? 'hist' : 'new';
+  const isNew = challengeTab === 'new';
+  for (const b of document.querySelectorAll('#challengeDialog .ch-tabs button')) {
+    const on = b.dataset.tab === challengeTab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  $('#chPaneNew').hidden = !isNew;
+  $('#chPaneHist').hidden = isNew;
+  $('#chStartBtn').hidden = !isNew;
+  if (!isNew) renderChallengeHistory();
+}
+
 function renderChallengeDialog() {
   const kindsBox = $('#chKindList');
   kindsBox.textContent = '';
@@ -272,6 +394,7 @@ function openChallengeDialog() {
   if (typeof closeProjPop === 'function') closeProjPop();
   if (typeof closeBoard === 'function') closeBoard();
   renderChallengeDialog();
+  setChallengeTab('new');
   const dlg = $('#challengeDialog');
   dlg.returnValue = '';
   dlg.showModal();
@@ -382,7 +505,9 @@ async function startSelectedChallenge() {
       showError(t('Чтобы начать вызов, сначала создайте главу.'));
       return;
     }
-    await openDoc('chapter', project.chapters[0].id);
+    const lastId = typeof lastChapterOf === 'function' ? lastChapterOf(project.name) : null;
+    const target = project.chapters.find((c) => c.id === lastId) || project.chapters[0];
+    await openDoc('chapter', target.id);
   }
   if (currentKind !== 'chapter' || !currentId || !editor || !editor.isEditable) {
     showError(t('Не удалось открыть главу для вызова.'));
@@ -455,6 +580,7 @@ async function finishChallenge() {
   const snap = challengeSnapshot(challengeSession, Date.now());
   teardownChallengeShell();
   if (snap.status === 'won' && settings.goalChime) sounds.chime();
+  try { writeChallengeRuns(addRun(readChallengeRuns(), snap, new Date())); } catch { /* история не критична */ }
   try { await flush(); } catch { /* сохранится по таймеру */ }
   challengeFinishing = false;
   refreshBar();
@@ -567,7 +693,12 @@ function wireStreakChallenge() {
     refreshStreakBadge();
   });
 
-  $('#btnOpenChallenge').addEventListener('click', openChallengeDialog);
+  $('#barChallenge').addEventListener('click', openChallengeDialog);
+  document.querySelector('#challengeDialog .ch-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (b) setChallengeTab(b.dataset.tab);
+  });
+  hydrateStreakStorage();
 
   document.addEventListener('mousedown', (e) => {
     const pop = $('#streakPop');

@@ -829,6 +829,26 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
         "project:setCharLimit" => store::set_char_limit(&current_dir(&state)?, a.get(0)),
         "project:board" => store::board_data(&current_dir(&state)?),
         "image:read" => store::read_image(&current_dir(&state)?, &arg_str(a, 0)?),
+        "kv:get" | "kv:set" => {
+            // Небольшие личные данные приложения (серия дней, история вызовов): файл в данных приложения,
+            // чтобы они не пропадали вместе с очисткой хранилища окна.
+            let name = arg_str(a, 0)?;
+            if name.is_empty() || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+                return Err("Недопустимое имя данных.".into());
+            }
+            let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+            let file = data.join("kv").join(format!("{}.json", name));
+            if channel == "kv:get" {
+                return Ok(match std::fs::read_to_string(&file) { Ok(t) => Value::String(t), Err(_) => Value::Null });
+            }
+            let text = arg_str(a, 1)?;
+            if text.len() > 2_000_000 { return Err("Слишком большой объём данных.".into()); }
+            std::fs::create_dir_all(file.parent().unwrap_or(&data)).map_err(|e| e.to_string())?;
+            let tmp = file.with_extension("json.tmp");
+            std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
+            Ok(json!(true))
+        }
         "fonts:list" | "fonts:add" | "fonts:remove" | "sounds:list" | "sounds:read" | "sounds:add" | "sounds:remove" | "sounds:openFolder" => {
             let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
             match channel.as_str() {

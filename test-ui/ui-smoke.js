@@ -515,11 +515,23 @@ function fakeTauri() {
   await streakBtn.click();
   await page.waitForSelector('#streakPop', { state: 'visible', timeout: 3000 }).catch(() => {});
   const streakPopBox = await page.locator('#streakPop').boundingBox();
-  ok(await page.locator('#streakPop').isVisible() && !!streakPopBox && streakPopBox.width > 150 && await page.locator('#btnOpenChallenge').isVisible(),
-    'стрик: окно #streakPop и кнопка «Режим вызова…» видны');
-  await page.locator('#btnOpenChallenge').click();
+  ok(await page.locator('#streakPop').isVisible() && !!streakPopBox && streakPopBox.width > 150 && !(await page.locator('#btnOpenChallenge').count()),
+    'стрик: окно #streakPop открыто, вызовы вынесены в отдельную кнопку');
+  if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: path.join(process.env.SHOTS, 'streak.png') }); }
+  await streakBtn.click();
+  const chBtn = page.locator('#barChallenge');
+  ok(await chBtn.isVisible(), 'вызов: отдельная кнопка #barChallenge видна в нижней панели');
+  await chBtn.click();
   await page.waitForSelector('#challengeDialog[open]', { timeout: 3000 }).catch(() => {});
   ok(await page.evaluate(() => !!document.querySelector('#challengeDialog[open]')), 'вызов: диалог выбора открылся');
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(process.env.SHOTS, 'challenge.png') });
+    await page.locator('#chTabHist').click();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(process.env.SHOTS, 'history.png') });
+    await page.locator('#chTabNew').click();
+  }
   await page.locator('#chStartBtn').click();
   await page.waitForSelector('body.challenge-mode #challengeHud', { state: 'visible', timeout: 3000 }).catch(() => {});
   const hudGeom = await page.evaluate(() => {
@@ -544,6 +556,7 @@ function fakeTauri() {
   await page.locator('#confirmDialogOk').click();
   await page.waitForSelector('#challengeSummaryDialog[open]', { timeout: 3000 }).catch(() => {});
   ok(await page.evaluate(() => !!document.querySelector('#challengeSummaryDialog[open]')), 'вызов: показана итоговая сводка');
+  ok(await page.evaluate(() => (localStorage.getItem('kabinet.challenges') || '').includes('"kind":"sprint"')), 'вызов: итог записан в историю');
   await page.locator('#chSumDone').click();
   await page.waitForTimeout(150);
   ok(await page.evaluate(() => !document.body.classList.contains('challenge-mode')) && await streakBtn.isVisible(),
@@ -560,16 +573,12 @@ function fakeTauri() {
     'фокус: клавиша Esc с фокусом в редакторе возвращает обычный режим');
 
   // Escape закрывает открытый диалог и отменяет ожидающий вызов при фокусе в редакторе
-  await streakBtn.click();
-  await page.waitForSelector('#streakPop', { state: 'visible', timeout: 3000 }).catch(() => {});
-  await page.locator('#btnOpenChallenge').click();
+  await page.locator('#barChallenge').click();
   await page.waitForSelector('#challengeDialog[open]', { timeout: 3000 }).catch(() => {});
   await page.keyboard.press('Escape');
   await page.waitForTimeout(150);
   ok(await page.evaluate(() => !document.querySelector('#challengeDialog[open]')), 'вызов: диалог закрывается по Esc');
-  await streakBtn.click();
-  await page.waitForSelector('#streakPop', { state: 'visible', timeout: 3000 }).catch(() => {});
-  await page.locator('#btnOpenChallenge').click();
+  await page.locator('#barChallenge').click();
   await page.waitForSelector('#challengeDialog[open]', { timeout: 3000 }).catch(() => {});
   await page.locator('#chStartBtn').click();
   await page.waitForSelector('body.challenge-mode #challengeHud', { state: 'visible', timeout: 3000 }).catch(() => {});

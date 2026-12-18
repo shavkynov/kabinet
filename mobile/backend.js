@@ -1230,6 +1230,8 @@ function createBackend(host, { session } = {}) {
     styleParse: null,
     styleCancel: null,
     styleStatus: () => Promise.resolve({ supported: false, ready: false }),
+    kvGet: () => Promise.resolve(null),
+    kvSet: () => Promise.resolve(false),
     soundNativeInit: () => Promise.resolve({ ok: false }),
     soundNativeBank: () => Promise.resolve({ ok: false }),
     soundNativePlay: () => Promise.resolve({ ok: false }),
