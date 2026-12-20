@@ -279,6 +279,12 @@ function createBackend(host, { session } = {}) {
     setLink(dir, { ...link, lastSync: folder.lastSync || link.lastSync || 0, lastError: folder.lastError || '' });
   }
 
+  const flushFs = async () => {
+    if (typeof fs.flush === 'function') {
+      try { await fs.flush(); } catch { /* сохранится позже */ }
+    }
+  };
+
   /** Выгружаем то, что изменилось у нас. Конфликты и пришедшие правки — в интерфейс. */
   async function pushChanged() {
     folder.pushTimer = null;
@@ -300,6 +306,7 @@ function createBackend(host, { session } = {}) {
       console.error('folder push:', err);
       if (folder.failures === 1) notify(t('Не удалось сохранить в папку: {0}', folder.lastError));
     } finally {
+      await flushFs();
       folder.busy -= 1;
     }
   }
@@ -324,6 +331,7 @@ function createBackend(host, { session } = {}) {
       passFailed(err);
       console.error('folder pull:', err);
     } finally {
+      await flushFs();
       folder.busy -= 1;
     }
   }
@@ -613,6 +621,7 @@ function createBackend(host, { session } = {}) {
       passFailed(err);
       throw err;
     } finally {
+      await flushFs();
       folder.busy -= 1;
     }
   }
@@ -736,27 +745,32 @@ function createBackend(host, { session } = {}) {
     if (!currentDir) return null;
     const link = linkOf(currentDir);
     if (!link || !host.folder) return null;
-    startFolder(currentDir, link);
-    const foreign = await foreignFolderLock().catch(() => null);
+    const foreign = await foreignFolderLock(link.uri).catch(() => null);
     if (foreign) {
       const mins = Math.max(1, Math.round((Date.now() - foreign.time) / 60000));
-      await host.confirm({
+      const choice = await host.confirm({
         message: t('Проект, похоже, открыт на другом устройстве: {0}', foreign.device),
         detail: t('Последний сигнал оттуда был {0} мин. назад. Если работать в обоих местах сразу, правки одной главы могут столкнуться: ничего не пропадёт, но чужая версия уйдёт в папку «Конфликты». Лучше закрыть проект на другом устройстве.', mins),
         buttons: [t('Всё равно открыть'), t('Отмена')],
         defaultId: 1,
         cancelId: 1,
       });
+      if (choice !== 0) {
+        setCurrent(null);
+        return folderStatus();
+      }
     }
-    await pullChanges();
+    startFolder(currentDir, link, { pull: false });
+    await pullChanges(true);
     return folderStatus();
   }
 
   /** Замок в внешней папке: недавно ли проект открывали не на этом устройстве. */
-  async function foreignFolderLock() {
-    if (!host.folder || !folder.uri) return null;
+  async function foreignFolderLock(uri = folder.uri) {
+    const targetUri = uri || folder.uri;
+    if (!host.folder || !targetUri) return null;
     try {
-      const bytes = await host.folder.adapter(folder.uri).read(cloud.LOCK_FILE);
+      const bytes = await host.folder.adapter(targetUri).read(cloud.LOCK_FILE);
       if (!bytes) return null;
       const raw = JSON.parse(new TextDecoder().decode(bytes));
       return cloud.foreignLock(raw, deviceId(), Date.now());
@@ -931,6 +945,25 @@ function createBackend(host, { session } = {}) {
     } catch (err) { console.error('check lang:', err.message); }
     return next;
   });
+  const kvFile = (name) => {
+    const key = String(name || '');
+    if (!/^[a-z-]{1,32}$/.test(key)) throw new Error('Недопустимое имя данных.');
+    return path.join(APP, 'kv', `${key}.json`);
+  };
+  handle('kv:get', (name) => {
+    const file = kvFile(name);
+    try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+  });
+  handle('kv:set', async (name, text) => {
+    const file = kvFile(name);
+    const value = typeof text === 'string' ? text : '';
+    if (value.length > 2_000_000) throw new Error('Слишком большой объём данных.');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeFileAtomic(file, value);
+    await flushFs();
+    return true;
+  });
+
   handle('app:about', async () => {
     await host.confirm({ message: t('Кабинет {0}', host.version), detail: t('Редактор Александра Шавкунова'), buttons: ['OK'], cancelId: 0 });
     return true;
@@ -1230,11 +1263,12 @@ function createBackend(host, { session } = {}) {
     styleParse: null,
     styleCancel: null,
     styleStatus: () => Promise.resolve({ supported: false, ready: false }),
-    kvGet: () => Promise.resolve(null),
-    kvSet: () => Promise.resolve(false),
+    kvGet: (name) => call('kv:get', name),
+    kvSet: (name, text) => call('kv:set', name, text),
     soundNativeInit: () => Promise.resolve({ ok: false }),
     soundNativeBank: () => Promise.resolve({ ok: false }),
     soundNativePlay: () => Promise.resolve({ ok: false }),
+    soundNativeReset: () => Promise.resolve(false),
     setProjectDeadline: (date) => call('project:setDeadline', date),
     setDayWords: (date, words) => call('stats:setDay', date, words),
     statsSummary: (today, todayWords) => call('stats:summary', today, todayWords),

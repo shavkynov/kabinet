@@ -156,6 +156,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
     soundNativeInit: () => call('sound:nativeInit'),
     soundNativeBank: (kind, variants) => call('sound:nativeBank', kind, variants),
     soundNativePlay: (kind, volume) => call('sound:nativePlay', kind, volume),
+    soundNativeReset: () => call('sound:nativeReset'),
     setProjectDeadline: (d) => call('project:setDeadline', d),
     setDayWords: (d, w) => call('stats:setDay', d, w),
     statsSummary: (d, w) => call('stats:summary', d, w),

@@ -9,6 +9,7 @@ const {
   writingDay,
   addDays,
   loadStreak,
+  mergeStates,
   computeStreak,
   recordTypedWords,
   setDailyGoal,
@@ -209,5 +210,51 @@ describe('потолочный учёт слов по документу (high-w
     // В новый писательский день планка сбрасывается от текущего объёма
     const nextDayCredit = trackDocDelta(tr, '2026-12-02', 'Новое:ch-1', 105, 112);
     assert.equal(nextDayCredit, 7);
+  });
+});
+
+describe('mergeStates (слияние хранилищ)', () => {
+  it('сохраняет более свежую цель и снятый выходной день по updatedAt даже без новой даты', () => {
+    const t1 = local(2026, 12, 5, 10, 0);
+    const t2 = local(2026, 12, 5, 12, 0);
+    const t3 = local(2026, 12, 5, 14, 0);
+    const base = recordTypedWords(null, 200, t1).state;
+    const older = toggleRestDay(base, 6, t2).state; // суббота (6) стала выходным
+    const goalChanged = setDailyGoal(base, 1500, t3).state; // позже изменили цель, без выходного в субботу
+    const merged = mergeStates(older, goalChanged);
+    assert.equal(merged.goal, 1500);
+    assert.deepEqual(merged.restDays, []);
+    assert.equal(merged.updatedAt, t3.getTime());
+    assert.equal(merged.days['2026-12-05'].words, 200);
+  });
+
+  it('не воскрешает снятый rest:true на датах >= restEffectiveFrom, но сохраняет старые закреплённые выходные', () => {
+    const older = {
+      version: 1,
+      goal: 1000,
+      restDays: [0],
+      restEffectiveFrom: '2026-12-01',
+      days: {
+        '2026-11-29': { words: 0, goal: 1000, rest: true },
+        '2026-12-06': { words: 0, goal: 1000, rest: true },
+      },
+      best: 3,
+      updatedAt: 100,
+    };
+    const newer = {
+      version: 1,
+      goal: 1000,
+      restDays: [],
+      restEffectiveFrom: '2026-12-05',
+      days: {
+        '2026-12-06': { words: 0, goal: 1000 },
+      },
+      best: 2,
+      updatedAt: 200,
+    };
+    const merged = mergeStates(older, newer);
+    assert.equal(merged.days['2026-11-29'].rest, true, 'исторический выходной до смены расписания сохраняется');
+    assert.equal(merged.days['2026-12-06'].rest, undefined, 'снятый выходной >= restEffectiveFrom не возвращается');
+    assert.equal(merged.best, 3);
   });
 });

@@ -575,6 +575,7 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             app.state::<native_sound::NativeSound>().play(&kind, volume)?;
             Ok(json!(true))
         }
+        "sound:nativeReset" => Ok(json!(app.state::<native_sound::NativeSound>().reopen())),
         "style:parse" => {
             let text = arg_str(a, 0)?;
             let task_id = a.get(1).and_then(Value::as_u64).ok_or_else(|| "Не передан номер задачи.".to_string())?;

@@ -61,6 +61,15 @@ function normalizeDays(rawDays, fallbackGoal) {
   return days;
 }
 
+function stampOf(now) {
+  if (now instanceof Date) {
+    const t = now.getTime();
+    return Number.isFinite(t) && t > 0 ? Math.floor(t) : Date.now();
+  }
+  const n = Number(now);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : Date.now();
+}
+
 function normalizeState(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const goal = clampGoal(src.goal);
@@ -71,7 +80,8 @@ function normalizeState(raw) {
     ? src.restEffectiveFrom : null;
   const days = normalizeDays(src.days, goal);
   const best = Math.max(0, Math.floor(Number(src.best) || 0));
-  return { version: 1, goal, restDays, restEffectiveFrom, days, best };
+  const updatedAt = Math.max(0, Math.floor(Number(src.updatedAt) || 0));
+  return { version: 1, goal, restDays, restEffectiveFrom, days, best, updatedAt };
 }
 
 function loadStreak(raw) {
@@ -159,18 +169,27 @@ function computeStreak(rawState, now = new Date()) {
 function mergeStates(rawA, rawB) {
   const a = normalizeState(rawA);
   const b = normalizeState(rawB);
-  const newer = (Object.keys(a.days).length ? Object.keys(a.days).sort().pop() : '') >= (Object.keys(b.days).length ? Object.keys(b.days).sort().pop() : '') ? a : b;
+  const lastA = Object.keys(a.days).length ? Object.keys(a.days).sort().pop() : '';
+  const lastB = Object.keys(b.days).length ? Object.keys(b.days).sort().pop() : '';
+  const newer = (a.updatedAt || 0) !== (b.updatedAt || 0)
+    ? ((a.updatedAt || 0) > (b.updatedAt || 0) ? a : b)
+    : (lastA >= lastB ? a : b);
   const other = newer === a ? b : a;
   const out = cloneState(newer);
   for (const [iso, e] of Object.entries(other.days)) {
+    const canKeepRest = !out.restEffectiveFrom || iso < out.restEffectiveFrom;
     const cur = out.days[iso];
-    if (!cur) out.days[iso] = { ...e };
-    else {
+    if (!cur) {
+      const copy = { ...e };
+      if (!canKeepRest) delete copy.rest;
+      out.days[iso] = copy;
+    } else {
       cur.words = Math.max(cur.words, e.words);
-      if (e.rest === true) cur.rest = true;
+      if (e.rest === true && canKeepRest) cur.rest = true;
     }
   }
   out.best = Math.max(a.best, b.best);
+  out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return out;
 }
 
@@ -184,6 +203,7 @@ function cloneState(state) {
     restEffectiveFrom: state.restEffectiveFrom,
     days,
     best: state.best,
+    updatedAt: state.updatedAt || 0,
   };
 }
 
@@ -201,6 +221,7 @@ function recordTypedWords(rawState, count, now = new Date()) {
   cur.goal = next.goal;
   next.days[today] = cur;
   next.days = pruneDays(next.days, today);
+  next.updatedAt = Math.max(next.updatedAt || 0, stampOf(now));
   const summary = computeStreak(next, now);
   next.best = Math.max(next.best, summary.current);
   summary.best = next.best;
@@ -218,6 +239,7 @@ function setDailyGoal(rawState, goal, now = new Date()) {
   const next = cloneState(base);
   next.goal = g;
   if (next.days[today]) next.days[today].goal = g;
+  next.updatedAt = Math.max(next.updatedAt || 0, stampOf(now));
   const summary = computeStreak(next, now);
   next.best = Math.max(next.best, summary.current);
   summary.best = next.best;
@@ -253,6 +275,7 @@ function toggleRestDay(rawState, weekday, now = new Date()) {
   if (has) next.restDays = next.restDays.filter((x) => x !== wd);
   else next.restDays = [...next.restDays, wd].sort((a, b) => a - b);
   next.restEffectiveFrom = today;
+  next.updatedAt = Math.max(next.updatedAt || 0, stampOf(now));
 
   const summary = computeStreak(next, now);
   next.best = Math.max(next.best, summary.current);

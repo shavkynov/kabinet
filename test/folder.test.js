@@ -335,3 +335,33 @@ test('sync.push пробрасывает сетевую ошибку чтени�
   assert.ok(res.pushed.includes(`Главы/${id}.md`));
   assert.equal(utf8(ext.nodes.get(`Главы/${id}.md`)), 'Неотправленная правка.');
 });
+
+test('частичный сбой pushOnce сохраняет хеш уже отправленного файла без ложного конфликта', async () => {
+  const a = tmp('push-partial');
+  const proj = make(a);
+  const id1 = proj.chapters[0].id;
+  const id2 = project.addChapter(a, null).id;
+  project.writeChapter(a, id1, 'Исходный 1');
+  project.writeChapter(a, id2, 'Исходный 2');
+  const ext = fakeFolder();
+  const stateFile = path.join(a, '..', 'push-partial.json');
+  const sync = folder.createFolderSync(a, ext, { stateFile });
+  await sync.exportAll();
+
+  project.writeChapter(a, id1, 'Правка 1');
+  project.writeChapter(a, id2, 'Правка 2');
+  const origRead = ext.read;
+  ext.read = async (rel) => {
+    if (rel === `Главы/${id2}.md`) throw new Error('Обрыв связи на втором файле');
+    return origRead(rel);
+  };
+  await assert.rejects(() => sync.push([`Главы/${id1}.md`, `Главы/${id2}.md`]), /Обрыв связи/);
+
+  // Перезапускаем sync с диска (как после сворачивания/падения приложения) и снова правим первую главу
+  ext.read = origRead;
+  const sync2 = folder.createFolderSync(a, ext, { stateFile });
+  project.writeChapter(a, id1, 'Правка 1.1');
+  const res = await sync2.sync();
+  assert.deepEqual(res.conflicts, [], 'уже отправленный файл не должен вызывать ложный конфликт');
+  assert.equal(utf8(ext.nodes.get(`Главы/${id1}.md`)), 'Правка 1.1');
+});

@@ -16,7 +16,9 @@ use std::time::Duration;
 pub const KINDS: [&str; 4] = ["key", "space", "backspace", "enter"];
 const MAX_VARIANTS: usize = 32;
 const MAX_SAMPLES: usize = 48_000 * 2; // две секунды: звуки клавиш короче
-const REOPEN_AFTER: Duration = Duration::from_secs(30); // после паузы выход мог смениться (наушники, сон)
+/// Окно масштабирует PCM16 на 0.5 при рендере/загрузке (запас +6 дБ против клиппинга пиков),
+/// а здесь уровень возвращается в 1:1 внутри f32-микшера.
+const HEADROOM_GAIN: f32 = 2.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
@@ -44,25 +46,53 @@ pub fn decode_variant(rate: u64, b64: &str) -> Result<Variant, String> {
     Ok(Variant { rate: rate as u32, samples })
 }
 
-#[derive(Default)]
 pub struct Bank {
     kinds: [Vec<Variant>; 4],
+    note_idx: usize,
+}
+
+impl Default for Bank {
+    fn default() -> Self {
+        Self {
+            kinds: Default::default(),
+            note_idx: 2,
+        }
+    }
 }
 
 impl Bank {
     pub fn set(&mut self, kind: usize, mut variants: Vec<Variant>) {
         variants.truncate(MAX_VARIANTS);
         self.kinds[kind] = variants;
+        if kind == 0 {
+            self.note_idx = 2;
+        }
     }
-    pub fn pick(&self, kind: usize, rnd: u64) -> Option<&Variant> {
+    pub fn pick(&mut self, kind: usize, rnd: u64) -> Option<&Variant> {
         let list = &self.kinds[kind];
-        if list.is_empty() { None } else { Some(&list[(rnd % list.len() as u64) as usize]) }
+        if list.is_empty() {
+            return None;
+        }
+        // Синтезированный банк клавиш: 6 нот пентатоники × 2 микро-вариации.
+        // Повторяем плавный шаг _nextNote() из renderer/sounds.js.
+        if kind == 0 && list.len() == 12 {
+            const STEPS: [isize; 7] = [-2, -1, -1, 0, 1, 1, 2];
+            let step = STEPS[(rnd % 7) as usize];
+            let mut next = self.note_idx as isize + step;
+            if next < 0 { next = -next; }
+            if next >= 6 { next = 10 - next; }
+            self.note_idx = next.clamp(0, 5) as usize;
+            let take = ((rnd >> 3) & 1) as usize;
+            return Some(&list[self.note_idx * 2 + take]);
+        }
+        Some(&list[(rnd % list.len() as u64) as usize])
     }
 }
 
 pub(crate) enum Msg {
     Bank(usize, Vec<Variant>),
     Play(usize, f32),
+    Reopen,
 }
 
 #[derive(Default)]
@@ -97,6 +127,10 @@ impl NativeSound {
         self.send(Msg::Play(k, volume.clamp(0.0, 1.0)))
     }
 
+    pub fn reopen(&self) -> bool {
+        self.send(Msg::Reopen).is_ok()
+    }
+
     fn send(&self, msg: Msg) -> Result<(), String> {
         let mut guard = self.tx.lock().map_err(|_| "Внутренняя ошибка звука.".to_string())?;
         let Some(tx) = guard.as_ref() else { return Err("Системный звук не запущен.".to_string()) };
@@ -123,7 +157,6 @@ mod engine {
     use rodio::buffer::SamplesBuffer;
     use rodio::{OutputStream, OutputStreamHandle, Source};
     use std::sync::mpsc::{Receiver, SyncSender};
-    use std::time::Instant;
 
     fn open() -> Result<(OutputStream, OutputStreamHandle), String> {
         OutputStream::try_default().map_err(|e| format!("Нет системного вывода звука: {}", e))
@@ -138,23 +171,31 @@ mod engine {
                     Ok(o) => { let _ = ready.send(Ok(())); Some(o) }
                     Err(e) => { let _ = ready.send(Err(e)); return; }
                 };
-                let mut last = Instant::now();
                 let mut bank = Bank::default();
                 let mut rng: u64 = 0x9E37_79B9_7F4A_7C15 ^ std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1) | 1;
                 while let Ok(msg) = rx.recv() {
                     match msg {
                         Msg::Bank(k, v) => bank.set(k, v),
+                        Msg::Reopen => {
+                            out = open().ok();
+                        }
                         Msg::Play(k, volume) => {
                             let rnd = xorshift(&mut rng);
                             let Some(v) = bank.pick(k, rnd) else { continue };
-                            if out.is_none() || last.elapsed() > REOPEN_AFTER {
-                                if let Ok(o) = open() { out = Some(o); }
+                            if out.is_none() {
+                                out = open().ok();
                             }
-                            last = Instant::now();
                             let Some((_, handle)) = &out else { continue };
-                            let src = SamplesBuffer::new(1, v.rate, v.samples.clone()).amplify(volume * volume).convert_samples::<f32>();
-                            if handle.play_raw(src).is_err() { out = None; }
+                            let gain = volume * volume * HEADROOM_GAIN;
+                            let src = SamplesBuffer::new(1, v.rate, v.samples.clone()).amplify(gain).convert_samples::<f32>();
+                            if handle.play_raw(src).is_err() {
+                                out = open().ok();
+                                if let Some((_, h)) = &out {
+                                    let retry = SamplesBuffer::new(1, v.rate, v.samples.clone()).amplify(gain).convert_samples::<f32>();
+                                    if h.play_raw(retry).is_err() { out = None; }
+                                }
+                            }
                         }
                     }
                 }
@@ -225,6 +266,26 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         assert!(s.init().is_err());
         assert!(s.play("нет такого", 0.5).is_err());
+    }
+
+    #[test]
+    fn bank_picks_pentatonic_step_for_12_key_variants() {
+        let mut bank = Bank::default();
+        let vars: Vec<Variant> = (0..12).map(|i| Variant { rate: 44_100, samples: vec![i as i16] }).collect();
+        bank.set(0, vars);
+        let mut prev_note: Option<isize> = None;
+        let mut seen_notes = std::collections::HashSet::new();
+        for r in 0..80u64 {
+            let v = bank.pick(0, r.wrapping_mul(2654435761)).unwrap().samples[0];
+            let note = (v / 2) as isize;
+            assert!((0..6).contains(&note));
+            if let Some(p) = prev_note {
+                assert!((note - p).abs() <= 2, "шаг по пентатонике не должен превышать 2 ступеней: {} -> {}", p, note);
+            }
+            seen_notes.insert(note);
+            prev_note = Some(note);
+        }
+        assert!(seen_notes.len() >= 4, "должны звучать разные ноты гаммы");
     }
 
     #[test]

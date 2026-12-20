@@ -166,6 +166,14 @@ async function renameProjectTo(name) {
         if (moved) localStorage.setItem(k, JSON.stringify(ng));
       }
     } catch { /* ignore */ }
+    try {
+      const lc = JSON.parse(localStorage.getItem(LAST_CHAPTER_KEY) || '{}');
+      if (lc && typeof lc === 'object' && typeof lc[old] === 'string') {
+        const chId = lc[old];
+        delete lc[old];
+        localStorage.setItem(LAST_CHAPTER_KEY, JSON.stringify(rememberChapter(lc, proj.name, chId)));
+      }
+    } catch { /* ignore */ }
     if (typeof renameTrackedProject === 'function' && typeof wordTracker !== 'undefined') renameTrackedProject(wordTracker, old, proj.name);
     project = proj;
     $('#projectName').textContent = proj.name;
@@ -257,9 +265,11 @@ function enterProject(proj) {
   showScreen('workspace');
   refreshSaveState();
   refreshLists();
-  const target = startTarget(settings.startScreen, proj.chapters, lastChapterOf(proj.name));
-  if (target && target.chapterId) {
-    openDoc('chapter', target.chapterId);
+  const lastId = lastChapterOf(proj.name);
+  const target = startTarget(settings.startScreen, proj.chapters, lastId);
+  const under = target && target.board ? startTarget('last', proj.chapters, lastId) : target;
+  if (under && under.chapterId) {
+    openDoc('chapter', under.chapterId);
   } else {
     showNothing();
   }

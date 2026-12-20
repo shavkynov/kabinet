@@ -283,6 +283,37 @@ const host = {
   host.confirm = async () => 0;
   await be2.api.closeProject();
 
+  // kv:get / kv:set хранят личные данные в /Кабинет/_app/kv/ и проверяют имя ключа
+  assert.equal(await be2.api.kvGet('streak'), null);
+  assert.equal(await be2.api.kvSet('streak', '{"goal":1200}'), true);
+  assert.equal(await be2.api.kvGet('streak'), '{"goal":1200}');
+  await assert.rejects(() => be2.api.kvSet('../evil', '{}'), /Недопустимое имя/);
+
+  // resume() проверяет чужой kabinet.lock ДО записи своего и при «Отмене» не затирает его
+  const URI4 = 'content://fake/tree4';
+  const store4 = storeOf(URI4);
+  const foreignLock = JSON.stringify({ device: 'MacBook Pro', time: Date.now() });
+  store4.nodes.set('project.json', new Uint8Array(Buffer.from('{"name":"С чужим замком","chapters":[]}')));
+  store4.nodes.set('kabinet.lock', new Uint8Array(Buffer.from(foreignLock)));
+  const fourth = await be2.api.createProject('С чужим замком', 'novel');
+  host.folder.choose = async () => ({ uri: URI4, name: 'Облако 4' });
+  host.confirm = async () => 0; // «Соединить»
+  await be2.call('folder:choose');
+  store4.nodes.set('kabinet.lock', new Uint8Array(Buffer.from(foreignLock)));
+  let askedLock = false;
+  host.confirm = async (opts) => {
+    askedLock = true;
+    assert.match(opts.message, /MacBook Pro/);
+    assert.equal(Buffer.from(store4.nodes.get('kabinet.lock')).toString('utf8'), foreignLock, 'чужой замок ещё не перезаписан до ответа пользователя');
+    return 1; // «Отмена»
+  };
+  await be2.resume();
+  assert.equal(askedLock, true, 'resume должен спросить про чужой замок');
+  assert.equal(Buffer.from(store4.nodes.get('kabinet.lock')).toString('utf8'), foreignLock, 'после Отмены чужой замок не тронут');
+  assert.equal(be2.hasProject(), false, 'после Отмены проект не остаётся открытым');
+  assert.ok(fourth && fourth.name === 'С чужим замком');
+  host.confirm = async () => 0;
+
   // каждый вызов call('канал') в api телефона имеет обработчик, а каждый api.метод(), который зовёт окно, в api есть
   const channels = [...BACKEND_SRC.matchAll(/call\('([a-zA-Z:]+)'/g)].map((m) => m[1]);
   const missing = channels.filter((c) => !be2.handlers[c]);

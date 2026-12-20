@@ -346,6 +346,26 @@ function showFatal(err) {
     }
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch { /* не критично */ }
 
+    // Имя устройства храним и в хранилище приложения, чтобы сброс localStorage WebView
+    // не превращал свой собственный kabinet.lock в «чужое устройство».
+    try {
+      const appDir = '/Кабинет/_app';
+      const devFile = `${appDir}/device.json`;
+      fs.mkdirSync(appDir, { recursive: true });
+      let savedDevice = null;
+      try {
+        const raw = JSON.parse(fs.readFileSync(devFile, 'utf8'));
+        if (raw && typeof raw.device === 'string' && raw.device.trim()) savedDevice = raw.device.trim();
+      } catch { /* файла ещё нет */ }
+      if (savedDevice) {
+        host.device = savedDevice;
+        try { localStorage.setItem('kabinet.mobile.device', savedDevice); } catch { /* не критично */ }
+      } else {
+        fs.writeFileSync(devFile, JSON.stringify({ device: host.device }), 'utf8');
+        await fs.flush();
+      }
+    } catch { /* хранилище недоступно */ }
+
     const hw = createHw();
     const be = createBackend(host, {
       session: {
@@ -405,27 +425,32 @@ function showFatal(err) {
     if (be.folderStatus().available) be.resume().catch((e) => console.error('folder resume:', e));
 
     // Всё, что ещё не записано, уходит на диск и в облако при любом уходе из приложения.
-    let bgSaving = null;
-    const save = () => {
-      if (bgSaving) return bgSaving;
-      bgSaving = (async () => {
+    // Вызовы идут строго по очереди, а финальный fs.flush() фиксирует обновлённый folder-state-*.json.
+    let saveChain = Promise.resolve();
+    const save = ({ pauseLock = false } = {}) => {
+      const run = async () => {
         if (typeof window.kabinetFlushAll === 'function') {
           try { await window.kabinetFlushAll(); } catch { /* сохранится позже */ }
         }
         try { await fs.flush(); } catch { /* сохранится позже */ }
         try { await be.flushFolder(); } catch { /* папка не подключена */ }
-      })().finally(() => { bgSaving = null; });
-      return bgSaving;
+        if (pauseLock) {
+          try { await be.pauseFolderLock(); } catch { /* папка не подключена */ }
+        }
+        try { await fs.flush(); } catch { /* сохранится позже */ }
+      };
+      saveChain = saveChain.then(run, run);
+      return saveChain;
     };
-    window.addEventListener('pagehide', () => { save(); });
-    window.addEventListener('beforeunload', () => { fs.flush(); save(); });
+    window.addEventListener('pagehide', () => { save({ pauseLock: true }); });
+    window.addEventListener('beforeunload', () => { fs.flush(); save({ pauseLock: true }); });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { save(); be.autoBackup(); be.pauseFolderLock().catch(() => {}); } else be.resumeFolderLock();
+      if (document.hidden) { save({ pauseLock: true }); be.autoBackup(); } else be.resumeFolderLock();
     });
     setInterval(() => be.autoBackup(), 20 * 60 * 1000);
 
     if (native) {
-      App.addListener('pause', () => { save(); be.pauseFolderLock().catch(() => {}); });
+      App.addListener('pause', () => { save({ pauseLock: true }); });
       App.addListener('resume', () => { be.resumeFolderLock(); be.syncSoon(); });
       App.addListener('backButton', () => {
         const handled = window.kabinetMobile && window.kabinetMobile.back();

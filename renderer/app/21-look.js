@@ -208,6 +208,7 @@ function applySettings() {
   sounds.setVolume(settings.volume / 100);
   sounds.setProfile(settings.soundProfile);
   for (const kind of ['key', 'space', 'backspace', 'enter']) sounds.setKeySel(kind, settings.keySrc[kind]);
+  if (settings.soundOn && sounds.native) sounds.native.start();
   applyAmbient();
   markChips('#chipProfile', settings.soundProfile);
   markChips('#chipAmbient', settings.ambient);

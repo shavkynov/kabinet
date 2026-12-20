@@ -421,11 +421,26 @@ function createFolderSync(dir, adapter, { stateFile, now = () => new Date() } = 
       throw new Error('Снаружи пропала большая часть файлов проекта. Похоже на неполный ответ облака, поэтому синхронизация остановлена и у вас ничего не удалено.');
     }
 
-    for (const rel of rels) await settle(rel, remote, local, res);
+    let touched = false;
+    try {
+      for (const rel of rels) {
+        const before = state[rel];
+        const prevPulled = res.pulled.length;
+        const prevPushed = res.pushed.length;
+        const prevRemoved = res.removed.length;
+        const prevConflicts = res.conflicts.length;
+        await settle(rel, remote, local, res);
+        if (state[rel] !== before || res.pulled.length !== prevPulled || res.pushed.length !== prevPushed || res.removed.length !== prevRemoved || res.conflicts.length !== prevConflicts) {
+          touched = true;
+        }
+      }
 
-    sigCache.clear();
-    for (const [rel, e] of remote) if (e.sig && !res.pushed.includes(rel) && !res.conflicts.includes(rel) && !res.removed.includes(rel)) sigCache.set(rel, { sig: e.sig, hash: e.hash });
-    save();
+      sigCache.clear();
+      for (const [rel, e] of remote) if (e.sig && !res.pushed.includes(rel) && !res.conflicts.includes(rel) && !res.removed.includes(rel)) sigCache.set(rel, { sig: e.sig, hash: e.hash });
+      touched = true;
+    } finally {
+      if (touched) save();
+    }
     return res;
   }
 
@@ -435,18 +450,24 @@ function createFolderSync(dir, adapter, { stateFile, now = () => new Date() } = 
    */
   async function pushOnce(rels) {
     const res = { pulled: [], pushed: [], removed: [], conflicts: [] };
-    for (const rel of new Set(rels)) {
-      if (!isSyncable(rel)) continue;
-      sigCache.delete(rel);
-      const remote = new Map();
-      const local = new Map();
-      const bytes = await adapter.read(rel);
-      if (bytes) remote.set(rel, { hash: hashBytes(bytes), bytes });
-      const l = localHash(rel);
-      if (l !== undefined) local.set(rel, l);
-      await settle(rel, remote, local, res);
+    let touched = false;
+    try {
+      for (const rel of new Set(rels)) {
+        if (!isSyncable(rel)) continue;
+        sigCache.delete(rel);
+        const remote = new Map();
+        const local = new Map();
+        const bytes = await adapter.read(rel);
+        if (bytes) remote.set(rel, { hash: hashBytes(bytes), bytes });
+        const l = localHash(rel);
+        if (l !== undefined) local.set(rel, l);
+        await settle(rel, remote, local, res);
+        touched = true;
+      }
+      touched = true;
+    } finally {
+      if (touched) save();
     }
-    save();
     return res;
   }
 

@@ -3,7 +3,10 @@
 // и отправляются в Rust как PCM16. При любой ошибке звук возвращается на Web Audio.
 
 const KINDS = ['key', 'space', 'backspace', 'enter'];
-const VARIANTS = 8;
+const KEY_NOTES = [110.0, 130.81, 146.83, 164.81, 196.0, 220.0]; // та же пентатоника, что в sounds.js
+const KEY_VARIANTS = KEY_NOTES.length * 2; // 6 нот × 2 микро-вариации = 12
+const OTHER_VARIANTS = 6;
+const HEADROOM = 0.5; // запас +6 дБ в PCM16 (в Rust компенсируется * 2.0)
 const RATE = 44100;
 const SECONDS = 0.6;
 
@@ -24,6 +27,12 @@ export function pcm16Base64(data) {
   return btoa(bin);
 }
 
+function scaleSamples(data, factor) {
+  const out = new Float32Array(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = data[i] * factor;
+  return out;
+}
+
 /** Какие записи пользователя идут в банк: null — синтез. */
 export function pickUserBuffers(list, sel) {
   if (!list || !list.length || !sel || sel === 'default') return null;
@@ -38,22 +47,42 @@ export function createNativeSound(sounds, api) {
   let timer = 0;
   let gen = 0;
   let started = false;
+  let deviceHooked = false;
   const have = new Set();
+
+  function hookDeviceChange() {
+    if (deviceHooked || !ok || typeof api.soundNativeReset !== 'function') return;
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    if (!md || typeof md.addEventListener !== 'function') return;
+    deviceHooked = true;
+    md.addEventListener('devicechange', () => {
+      if (dead || !started) return;
+      Promise.resolve(api.soundNativeReset()).catch(() => {});
+    });
+  }
 
   async function renderSynth(kind) {
     const name = sounds.profile;
     const fn = sounds[`_${kind}_${name}`] || sounds[`_${kind}_typewriter`] || sounds._key_typewriter;
+    const count = kind === 'key' ? KEY_VARIANTS : OTHER_VARIANTS;
     const out = [];
-    for (let i = 0; i < VARIANTS; i++) {
+    for (let i = 0; i < count; i++) {
       const oc = new OfflineAudioContext(1, Math.round(RATE * SECONDS), RATE);
       const master = oc.createGain();
+      master.gain.value = HEADROOM;
       master.connect(oc.destination);
       const noise = oc.createBuffer(1, RATE, RATE);
       const d = noise.getChannelData(0);
       for (let k = 0; k < RATE; k++) d[k] = Math.random() * 2 - 1;
-      const saved = [sounds.ctx, sounds.master, sounds.noise];
-      sounds.ctx = oc; sounds.master = master; sounds.noise = noise;
-      try { fn.call(sounds, 0.002); } finally { [sounds.ctx, sounds.master, sounds.noise] = saved; }
+      const fake = Object.create(sounds);
+      fake.ctx = oc;
+      fake.master = master;
+      fake.noise = noise;
+      if (kind === 'key') {
+        const note = KEY_NOTES[Math.floor(i / 2)];
+        fake._nextNote = () => note;
+      }
+      fn.call(fake, 0.002);
       const buf = await oc.startRendering();
       out.push([buf.sampleRate, pcm16Base64(buf.getChannelData(0))]);
     }
@@ -65,7 +94,7 @@ export function createNativeSound(sounds, api) {
     for (const kind of KINDS) {
       const user = pickUserBuffers(sounds.keyBuf[kind], sounds.keySel[kind]);
       const variants = user
-        ? user.map((x) => [x.buffer.sampleRate, pcm16Base64(x.buffer.getChannelData(0))])
+        ? user.map((x) => [x.buffer.sampleRate, pcm16Base64(scaleSamples(x.buffer.getChannelData(0), HEADROOM))])
         : await renderSynth(kind);
       if (my !== gen || dead) return;
       const r = await api.soundNativeBank(kind, variants);
@@ -77,6 +106,7 @@ export function createNativeSound(sounds, api) {
   async function start() {
     if (dead || started) return;
     started = true;
+    hookDeviceChange();
     try {
       const r = await api.soundNativeInit();
       if (!r || r.ok === false) throw new Error((r && r.error) || 'init');
