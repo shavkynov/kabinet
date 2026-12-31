@@ -300,14 +300,16 @@ impl DavLink {
         Some(json!({ "device": dev, "time": time }))
     }
 
-    fn refresh_lock(http: &HttpFactory, device: &str, acc: &Acc, owned: &AtomicBool, st: &Mutex<St>) {
+    fn refresh_lock(http: &HttpFactory, device: &str, acc: &Acc, owned: &AtomicBool, st: &Mutex<St>, stop: &AtomicBool) {
         use crate::remote::Remote;
+        if stop.load(Ordering::SeqCst) { return; }
         let Ok(mut remote) = dav_of((http)(), acc, None) else { return };
         let existing = match remote.read(LOCK_FILE) {
             Ok(Some(b)) => Some(b),
             Ok(None) => None,
             Err(_) => return,
         };
+        if stop.load(Ordering::SeqCst) { return; }
         if let Some(b) = &existing {
             if let Some(foreign) = Self::parse_foreign_lock(b, device, now_ms()) {
                 if let Ok(mut g) = st.lock() { g.foreign_lock = Some(foreign); }
@@ -477,15 +479,17 @@ impl DavLink {
                 while !sh.stop.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(250));
                     if sh.stop.load(Ordering::SeqCst) { break; }
-                    if last_lock.elapsed() >= LOCK_MS {
-                        last_lock = Instant::now();
-                        Self::refresh_lock(&http_f, &dev, &acc_c, &lw, &sh.st);
-                    }
                     let dirty = sh.dirty_at.lock().unwrap().map(|t| t.elapsed() >= PUSH_DELAY).unwrap_or(false);
                     if (dirty || last_pass.elapsed() >= PASS) && sh.manual_waiting.load(Ordering::SeqCst) == 0 {
                         *sh.dirty_at.lock().unwrap() = None;
                         run_pass(&sh, &sy, &ev, true);
                         last_pass = Instant::now();
+                    }
+                    if !sh.stop.load(Ordering::SeqCst) && last_lock.elapsed() >= LOCK_MS && sh.manual_waiting.load(Ordering::SeqCst) == 0 {
+                        if let Some(_slot) = begin_pass(&sh.pass_slots, &sh.dir) {
+                            last_lock = Instant::now();
+                            Self::refresh_lock(&http_f, &dev, &acc_c, &lw, &sh.st, &sh.stop);
+                        }
                     }
                 }
                 let _ = done_tx.send(());
