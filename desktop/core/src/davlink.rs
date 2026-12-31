@@ -485,7 +485,8 @@ impl DavLink {
                         run_pass(&sh, &sy, &ev, true);
                         last_pass = Instant::now();
                     }
-                    if !sh.stop.load(Ordering::SeqCst) && last_lock.elapsed() >= LOCK_MS && sh.manual_waiting.load(Ordering::SeqCst) == 0 {
+                    if !sh.stop.load(Ordering::SeqCst) && last_lock.elapsed() >= LOCK_MS && try_claim_busy(&sh, true) {
+                        let _busy = BusyGuard(&sh.busy);
                         if let Some(_slot) = begin_pass(&sh.pass_slots, &sh.dir) {
                             last_lock = Instant::now();
                             Self::refresh_lock(&http_f, &dev, &acc_c, &lw, &sh.st, &sh.stop);
