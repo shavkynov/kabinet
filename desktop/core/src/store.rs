@@ -765,15 +765,37 @@ pub fn read_chapter_lenient(dir: &Path, id: &str) -> R<String> {
     }
 }
 
+fn rescue_deleted_write(dir: &Path, meta: &Map<String, Value>, id: &str, ext: &str, fallback_prefix: &str, text: &str) -> R<String> {
+    let title = meta.get("trash").and_then(|v| v.as_array())
+        .and_then(|a| a.iter().rev().find(|e| e.get("id").and_then(|x| x.as_str()) == Some(id)))
+        .and_then(|e| e.get("title").and_then(|x| x.as_str()))
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("{} ({})", fallback_prefix, id));
+    let names = crate::syncguard::conflict_names(
+        &crate::syncguard::now_local(),
+        &title,
+        "было на этом устройстве",
+        ext,
+        text.as_bytes(),
+    );
+    crate::syncguard::save_conflict_copy(&dir.join(crate::syncguard::CONFLICT_DIR), &names, text.as_bytes())
+}
+
 pub fn write_chapter(dir: &Path, id: &str, text: &str) -> R<Value> {
-    let meta = load_meta(dir)?;
-    let i = find_index(&meta, id)?; // пишем только в главы, которые есть в проекте
-    let title = meta["chapters"][i]["title"].as_str().unwrap_or("").to_string();
     let file = chapter_file(dir, id)?;
+    let meta = load_meta(dir)?;
+    let _guard = sync_save_lock().lock().map_err(|_| "Внутренний замок сохранения недоступен.".to_string())?;
+    let Some(i) = meta["chapters"].as_array().and_then(|a| a.iter().position(|c| c["id"] == id)) else {
+        // Глава удалена на другом устройстве, пока у нас оставались несохранённые правки:
+        // сохраняем текст в «Конфликты», чтобы ничего не пропало и окно не заклинивало.
+        let copy = rescue_deleted_write(dir, &meta, id, ".md", "Глава", text)?;
+        return Ok(json!({ "conflict": copy, "deleted": true }));
+    };
+    let title = meta["chapters"][i]["title"].as_str().unwrap_or("").to_string();
     // Файл изменили снаружи: чужую версию сохраняем в «Конфликты», потом пишем свою.
     // Замок держим только вокруг проверки и записи, чтобы проход синхронизации не мог вклиниться
     // между «свежий хеш» и записью/удалением этого файла.
-    let _guard = sync_save_lock().lock().map_err(|_| "Внутренний замок сохранения недоступен.".to_string())?;
     let conflict = crate::syncguard::guard_write(dir, &file, text, &title)?;
     write_atomic(&file, text)?;
     Ok(json!({ "conflict": conflict }))
@@ -1329,16 +1351,21 @@ pub fn read_item_lenient(dir: &Path, kind: &str, id: &str) -> R<String> {
 
 pub fn write_item(dir: &Path, kind: &str, id: &str, text: &str) -> R<Value> {
     let (list, _, ext) = kind_info(kind)?;
+    let file = item_file(dir, kind, id)?;
     let meta = load_meta(dir)?;
-    let i = meta[list].as_array().and_then(|a| a.iter().position(|c| c["id"] == id)).ok_or_else(|| "Запись не найдена в проекте.".to_string())?;
-    let title = meta[list][i]["title"].as_str().unwrap_or("").to_string();
     let out = if ext == "json" {
         let parsed: Value = serde_json::from_str(text).map_err(|_| "Карточка имеет неверный формат.".to_string())?;
         card_text(&sanitize_card(&parsed)?)?
     } else { text.to_string() };
-    let file = item_file(dir, kind, id)?;
-    // Файл изменили снаружи: чужую версию сохраняем в «Конфликты», потом пишем свою.
     let _guard = sync_save_lock().lock().map_err(|_| "Внутренний замок сохранения недоступен.".to_string())?;
+    let Some(i) = meta[list].as_array().and_then(|a| a.iter().position(|c| c["id"] == id)) else {
+        let dot_ext = format!(".{}", ext);
+        let prefix = match kind { "note" => "Заметка", "character" => "Персонаж", "place" => "Место", "item" => "Предмет", _ => "Запись" };
+        let copy = rescue_deleted_write(dir, &meta, id, &dot_ext, prefix, &out)?;
+        return Ok(json!({ "conflict": copy, "deleted": true }));
+    };
+    let title = meta[list][i]["title"].as_str().unwrap_or("").to_string();
+    // Файл изменили снаружи: чужую версию сохраняем в «Конфликты», потом пишем свою.
     let conflict = crate::syncguard::guard_write(dir, &file, &out, &title)?;
     write_atomic(&file, &out)?;
     Ok(json!({ "conflict": conflict }))

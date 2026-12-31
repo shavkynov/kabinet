@@ -230,4 +230,7 @@ module.exports = {
   'После знака препинания нужен пробел.': 'A space is needed after this punctuation mark.',
   'После знака конца предложения нужен пробел.': 'A space is needed after the sentence-ending punctuation mark.',
   'Пропущена запятая': 'Missing comma',
+  'Проект, который лежит в Яндекс Диске': 'A project stored in Yandex Disk',
+  'Яндекс Диск подключается через вход в браузере. Папка на телефоне подходит, если синхронизацию ведёт другая программа.': 'Yandex Disk connects via browser sign-in. A folder on the phone suits when another app handles syncing.',
+  'Хранилище недоступно ({0}): проекты не сохранятся после закрытия. Сохраните ZIP.': 'Storage is unavailable ({0}): projects will not be saved after closing. Save a ZIP.',
 };

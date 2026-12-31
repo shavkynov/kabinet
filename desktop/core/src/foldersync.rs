@@ -240,6 +240,7 @@ pub fn merge_meta(local: &[u8], remote: &[u8]) -> Option<Vec<u8>> {
         let Some(remote_list) = r.get(key).and_then(|x| x.as_array()) else { continue };
         let mut merged = ours(key);
         let before = merged.len();
+        let mut list_changed = false;
         let mut prev: Option<String> = None;
         for e in remote_list {
             let Some(id) = id_of(e) else { continue };
@@ -248,11 +249,54 @@ pub fn merge_meta(local: &[u8], remote: &[u8]) -> Option<Vec<u8>> {
                 let at = prev.as_ref().and_then(|p| merged.iter().position(|x| id_of(x) == Some(p.as_str()))).map(|i| i + 1).unwrap_or(0);
                 merged.insert(at, e.clone());
                 known.insert(id.to_string());
+                list_changed = true;
                 changed = true;
+            } else if key == "chapters" {
+                // Поэлементное слияние метаданных существующих глав: заполняем пустые поля
+                // и объединяем комментарии по id (паритет с src/meta-merge.js).
+                if let Some(pos) = merged.iter().position(|x| id_of(x) == Some(id)) {
+                    if let (Some(cur_obj), Some(rem_obj)) = (merged[pos].as_object_mut(), e.as_object()) {
+                        for field in ["synopsis", "notes", "marker", "goal"] {
+                            let local_empty = match cur_obj.get(field) {
+                                None | Some(Value::Null) => true,
+                                Some(Value::String(s)) => s.is_empty(),
+                                _ => false,
+                            };
+                            let rem_val = rem_obj.get(field);
+                            let rem_filled = match rem_val {
+                                None | Some(Value::Null) => false,
+                                Some(Value::String(s)) => !s.is_empty(),
+                                _ => true,
+                            };
+                            if local_empty && rem_filled {
+                                cur_obj.insert(field.to_string(), rem_val.unwrap().clone());
+                                list_changed = true;
+                                changed = true;
+                            }
+                        }
+                        if let Some(rem_cmts) = rem_obj.get("comments").and_then(|v| v.as_array()) {
+                            let mut base_cmts = cur_obj.get("comments").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                            let mut seen: std::collections::HashSet<String> = base_cmts.iter()
+                                .filter_map(|c| c.get("id").and_then(|x| x.as_str()).map(String::from))
+                                .collect();
+                            let before_c = base_cmts.len();
+                            for c in rem_cmts {
+                                if let Some(cid) = c.get("id").and_then(|x| x.as_str()) {
+                                    if seen.insert(cid.to_string()) { base_cmts.push(c.clone()); }
+                                }
+                            }
+                            if base_cmts.len() != before_c {
+                                cur_obj.insert("comments".into(), Value::Array(base_cmts));
+                                list_changed = true;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
             }
             if merged.iter().any(|x| id_of(x) == Some(id)) { prev = Some(id.to_string()); }
         }
-        if merged.len() != before { out.insert(key.to_string(), Value::Array(merged)); }
+        if merged.len() != before || list_changed { out.insert(key.to_string(), Value::Array(merged)); }
     }
     if let Some(remote_trash) = r.get("trash").and_then(|x| x.as_array()) {
         let mut trash = ours("trash");
@@ -795,8 +839,18 @@ impl<T: Remote> FolderSync<T> {
             return Err("Снаружи пропала большая часть файлов проекта. Похоже на неполный ответ облака, поэтому синхронизация остановлена и у вас ничего не удалено.".into());
         }
 
-        self.upload_new(&rels, &mut remote, &local, &mut res)?;
-        for rel in &rels { self.settle(rel, &mut remote, &mut local, &mut res)?; }
+        let state_before = self.state.clone();
+        let step = (|| -> R<()> {
+            self.upload_new(&rels, &mut remote, &local, &mut res)?;
+            for rel in &rels { self.settle(rel, &mut remote, &mut local, &mut res)?; }
+            Ok(())
+        })();
+        if let Err(e) = step {
+            if self.state != state_before && self.ensure_not_cancelled().is_ok() {
+                let _ = self.save();
+            }
+            return Err(e);
+        }
 
         self.cache.clear();
         for (rel, e) in &remote {
@@ -812,16 +866,26 @@ impl<T: Remote> FolderSync<T> {
     pub fn push(&mut self, rels: &[String]) -> R<SyncResult> {
         let mut res = SyncResult::default();
         let uniq: BTreeSet<&String> = rels.iter().collect();
-        for rel in uniq {
-            if !is_syncable(rel) { continue; }
-            self.cache.remove(rel);
-            // Снимок облака берём только по этому файлу, а решение то же, что в обычном проходе.
-            let bytes = self.remote.read(rel)?;
-            let mut remote = BTreeMap::new();
-            if let Some(b) = bytes { remote.insert(rel.clone(), RemoteEntry { hash: hash_bytes(&b), bytes: Some(b), sig: None }); }
-            let mut local = BTreeMap::new();
-            if let Some(h) = self.local_hash(rel)? { local.insert(rel.clone(), h); }
-            self.settle(rel, &mut remote, &mut local, &mut res)?;
+        let state_before = self.state.clone();
+        let step = (|| -> R<()> {
+            for rel in uniq {
+                if !is_syncable(rel) { continue; }
+                self.cache.remove(rel);
+                // Снимок облака берём только по этому файлу, а решение то же, что в обычном проходе.
+                let bytes = self.remote.read(rel)?;
+                let mut remote = BTreeMap::new();
+                if let Some(b) = bytes { remote.insert(rel.clone(), RemoteEntry { hash: hash_bytes(&b), bytes: Some(b), sig: None }); }
+                let mut local = BTreeMap::new();
+                if let Some(h) = self.local_hash(rel)? { local.insert(rel.clone(), h); }
+                self.settle(rel, &mut remote, &mut local, &mut res)?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = step {
+            if self.state != state_before && self.ensure_not_cancelled().is_ok() {
+                let _ = self.save();
+            }
+            return Err(e);
         }
         self.save()?;
         Ok(res)

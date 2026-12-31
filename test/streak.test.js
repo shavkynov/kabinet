@@ -146,12 +146,19 @@ describe('выходные дни и защита от накрутки задн
     assert.equal(st.restDays.length, 6);
   });
 
-  it('подрезает историю старше 400 дней', () => {
+  it('держит серию длиннее 401 дня и подрезает историю старше KEEP_DAYS (3650 дней)', () => {
     let st = loadStreak(null);
-    st = recordTypedWords(st, 1000, local(2024, 1, 1)).state;
-    const farFuture = local(2026, 11, 27);
-    st = recordTypedWords(st, 1000, farFuture).state;
-    const cutoff = addDays('2026-11-27', -400);
+    // 450 дней подряд не обрезаются
+    for (let i = 449; i >= 0; i -= 1) {
+      const [y, m, d] = addDays('2026-11-27', -i).split('-').map(Number);
+      st = recordTypedWords(st, 1000, local(y, m, d)).state;
+    }
+    assert.equal(computeStreak(st, local(2026, 11, 27)).current, 450);
+
+    // А запись старше 3650 дней подрезается
+    st = recordTypedWords(st, 1000, local(2015, 1, 1)).state;
+    st = recordTypedWords(st, 1000, local(2026, 11, 27)).state;
+    const cutoff = addDays('2026-11-27', -3650);
     assert.ok(Object.keys(st.days).every((iso) => iso >= cutoff));
   });
 });

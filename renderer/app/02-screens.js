@@ -206,6 +206,7 @@ async function leaveProject() {
     showError(err.message);
   }
   project = null;
+  if (typeof imageCache !== 'undefined') imageCache.clear();
   if (typeof closeSearch === 'function') closeSearch(false);
   renderSkip();
   currentId = null;
@@ -233,6 +234,7 @@ function rememberLastChapter(name, id) {
 
 function enterProject(proj) {
   project = proj;
+  if (typeof imageCache !== 'undefined') imageCache.clear();
   renderSkip();
   applyMode(proj.mode);
   currentId = null;

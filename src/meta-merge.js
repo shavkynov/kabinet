@@ -35,6 +35,7 @@ function mergeMeta(localBytes, remoteBytes) {
     if (!Array.isArray(remote[key])) continue;
     const merged = [...ours(key)];
     const placed = new Set(merged.map((x) => x && x.id));
+    let listChanged = false;
     let prev = null;
     for (const e of remote[key]) {
       if (!e || typeof e.id !== 'string') continue;
@@ -43,11 +44,45 @@ function mergeMeta(localBytes, remoteBytes) {
         const at = prev ? merged.findIndex((x) => x && x.id === prev) : -1;
         merged.splice(at + 1, 0, e);
         known.add(e.id);
+        listChanged = true;
         changed = true;
+      } else if (key === 'chapters') {
+        // Поэлементное слияние метаданных существующих глав: заполняем пустые поля
+        // и объединяем комментарии по id, чтобы правка синопсиса/комментария другой главы не терялась.
+        const idx = merged.findIndex((x) => x && x.id === e.id);
+        if (idx >= 0 && merged[idx] && typeof merged[idx] === 'object') {
+          let cur = merged[idx];
+          let entryChanged = false;
+          for (const field of ['synopsis', 'notes', 'marker', 'goal']) {
+            const localVal = cur[field];
+            const remoteVal = e[field];
+            const localEmpty = localVal === undefined || localVal === null || localVal === '';
+            const remoteFilled = remoteVal !== undefined && remoteVal !== null && remoteVal !== '';
+            if (localEmpty && remoteFilled) {
+              if (!entryChanged) { cur = { ...cur }; entryChanged = true; }
+              cur[field] = remoteVal;
+            }
+          }
+          if (Array.isArray(e.comments) && e.comments.length) {
+            const baseComments = Array.isArray(cur.comments) ? cur.comments : [];
+            const seenCmt = new Set(baseComments.map((c) => c && c.id).filter(Boolean));
+            const extraCmt = [];
+            for (const c of e.comments) {
+              if (!c || typeof c.id !== 'string' || seenCmt.has(c.id)) continue;
+              seenCmt.add(c.id);
+              extraCmt.push(c);
+            }
+            if (extraCmt.length) {
+              if (!entryChanged) { cur = { ...cur }; entryChanged = true; }
+              cur.comments = [...baseComments, ...extraCmt];
+            }
+          }
+          if (entryChanged) { merged[idx] = cur; listChanged = true; changed = true; }
+        }
       }
       if (placed.has(e.id) || merged.some((x) => x && x.id === e.id)) { placed.add(e.id); prev = e.id; }
     }
-    if (merged.length !== ours(key).length) out[key] = merged;
+    if (merged.length !== ours(key).length || listChanged) out[key] = merged;
   }
 
   if (Array.isArray(remote.trash)) {

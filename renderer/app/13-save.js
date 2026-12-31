@@ -54,6 +54,7 @@ function markDirty() {
 // Возвращает false, если текст открытого документа записать не удалось: переходить к другому документу или закрывать проект нельзя.
 async function flush() {
   refreshCommentAnchors();
+  if (typeof flushKv === 'function') flushKv();
   const results = [];
   results.push(await flushDoc());
   results.push(await flushNote());
@@ -282,6 +283,7 @@ if (window.__TAURI__) {
     cmToken += 1;
     const saved = await flush();
     if (saved !== true) return saved;
+    if (typeof saveActiveChallengeOnClose === 'function') saveActiveChallengeOnClose();
     return pushToCloudBeforeClose();
   };
 }

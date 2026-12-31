@@ -74,9 +74,15 @@ const { createCloseCoordinator } = require('./close-coordinator');
   const plat = /Mac/i.test(navigator.platform) ? 'darwin' : /Win/i.test(navigator.platform) ? 'win32' : 'linux';
 
   window.kabinet = {
-    lang: 'ru',
+    lang: (() => { try { return localStorage.getItem('kabinet.lang') === 'en' ? 'en' : 'ru'; } catch { return 'ru'; } })(),
     platform: plat,
-    setLang: (l) => call('app:setLang', l),
+    setLang: (l) => {
+      const next = l === 'en' ? 'en' : 'ru';
+      return call('app:setLang', next).then((res) => {
+        try { localStorage.setItem('kabinet.lang', next); } catch {}
+        return res;
+      });
+    },
     showAbout: () => call('app:about'),
     currentProject: () => call('project:current'),
     getCheckConfig: () => call('check:getConfig'),

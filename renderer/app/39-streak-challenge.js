@@ -29,16 +29,43 @@ function readStreakState() {
   return streakCache;
 }
 
-// Копия данных лежит ещё и файлом в данных приложения (ПК), чтобы очистка хранилища окна не стирала серию.
-function kvSave(name, value) {
+// Копия данных лежит ещё и файлом в данных приложения (ПК и Android), чтобы очистка хранилища окна не стирала серию.
+const kvTimers = new Map();
+const kvPending = new Map();
+
+function kvSave(name, value, immediate = false) {
   if (!api || typeof api.kvSet !== 'function') return;
-  try { Promise.resolve(api.kvSet(name, JSON.stringify(value))).catch(() => {}); } catch { /* ignore */ }
+  if (immediate) {
+    if (kvTimers.has(name)) { clearTimeout(kvTimers.get(name)); kvTimers.delete(name); }
+    kvPending.delete(name);
+    try { Promise.resolve(api.kvSet(name, JSON.stringify(value))).catch(() => {}); } catch { /* ignore */ }
+    return;
+  }
+  kvPending.set(name, value);
+  if (kvTimers.has(name)) clearTimeout(kvTimers.get(name));
+  kvTimers.set(name, setTimeout(() => {
+    kvTimers.delete(name);
+    const v = kvPending.get(name);
+    kvPending.delete(name);
+    if (v !== undefined) {
+      try { Promise.resolve(api.kvSet(name, JSON.stringify(v))).catch(() => {}); } catch { /* ignore */ }
+    }
+  }, 1500));
 }
 
-function writeStreakState(state) {
+function flushKv() {
+  for (const [name, tmr] of kvTimers.entries()) clearTimeout(tmr);
+  kvTimers.clear();
+  for (const [name, value] of kvPending.entries()) {
+    try { Promise.resolve(api.kvSet(name, JSON.stringify(value))).catch(() => {}); } catch { /* ignore */ }
+  }
+  kvPending.clear();
+}
+
+function writeStreakState(state, immediate = false) {
   streakCache = state;
   try { localStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(state)); } catch { /* ignore */ }
-  kvSave('streak', state);
+  kvSave('streak', state, immediate);
 }
 
 const CHALLENGE_RUNS_KEY = 'kabinet.challenges';
@@ -55,7 +82,7 @@ function readChallengeRuns() {
 function writeChallengeRuns(list) {
   challengeRunsCache = list;
   try { localStorage.setItem(CHALLENGE_RUNS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
-  kvSave('challenges', list);
+  kvSave('challenges', list, true);
 }
 
 /** При запуске: объединяет сохранённое в окне и в файле, чтобы ничего не потерялось ни с одной стороны. */
@@ -550,6 +577,15 @@ function teardownChallengeShell() {
   document.body.classList.toggle('focus-mode', !!challengePrevFocus);
 }
 
+function saveActiveChallengeOnClose() {
+  if (!challengeSession || challengeFinishing || challengeSession.status === 'waiting') return;
+  try {
+    challengeExitSession(challengeSession, Date.now());
+    const snap = challengeSnapshot(challengeSession, Date.now());
+    writeChallengeRuns(addRun(readChallengeRuns(), snap, new Date()));
+  } catch { /* история не критична */ }
+}
+
 async function confirmAbortChallengeIfActive() {
   if (!challengeSession || challengeFinishing) return true;
   if (challengeSession.status === 'waiting') {
@@ -562,6 +598,7 @@ async function confirmAbortChallengeIfActive() {
     t('Выйти из вызова?'),
   );
   if (!ok) return false;
+  saveActiveChallengeOnClose();
   exitChallengeQuiet();
   return true;
 }

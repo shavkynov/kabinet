@@ -62,6 +62,9 @@ async function davHome() {
     const status = davEl('p', st.error ? 'sync-line err' : 'sync-line muted', line);
     nodes.push(status);
     if (st.conflict) nodes.push(davEl('p', 'hint', t('Был конфликт: чужая версия текста лежит в папке «Конфликты» проекта.')));
+    if (st.foreignLock && st.foreignLock.device) {
+      nodes.push(davEl('p', 'sync-line err', t('Проект, похоже, открыт на другом устройстве: {0}', st.foreignLock.device)));
+    }
     nodes.push(davEl('p', 'hint', t('Правки уходят в облако сами через несколько секунд после изменения. Чужие подтягиваются раз в полминуты.')));
     if (st.conflict && !(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'))) {
       actions.append(davBtn(t('Открыть папку «Конфликты»'), () => api.dav('openConflicts').catch((e) => showError(e.message))));

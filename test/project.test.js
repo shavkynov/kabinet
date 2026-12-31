@@ -74,8 +74,12 @@ test('защита от чужих идентификаторов (выход и
   assert.throws(() => project.readChapter(dir, '../../etc/passwd'), /Неверный идентификатор/);
   assert.throws(() => project.writeChapter(dir, '../evil', 'x'), /Неверный идентификатор|не найдена/);
   assert.ok(!fs.existsSync(path.join(dir, 'evil.md')));
-  // валидный по виду id, но не из проекта
-  assert.throws(() => project.writeChapter(dir, 'abcdef123456', 'x'), /не найдена/);
+  // валидный по виду id, но удалён / не из проекта: текст спасается в «Конфликты»
+  const rescued = project.writeChapter(dir, 'abcdef123456', 'спасённый текст');
+  assert.equal(rescued.deleted, true);
+  assert.ok(rescued.conflict);
+  assert.equal(fs.readFileSync(path.join(dir, 'Конфликты', rescued.conflict), 'utf8'), 'спасённый текст');
+  assert.ok(!fs.existsSync(path.join(dir, 'Главы', 'abcdef123456.md')));
 });
 
 test('удаление переносит файл в Корзину', () => {
@@ -230,7 +234,10 @@ test('карточки: запись очищается, мусор отверг
   assert.equal(saved.fields[1].name, 'Поле');
   assert.throws(() => project.writeItem(dir, 'place', id, 'не json'), /неверный формат/);
   assert.throws(() => project.writeItem(dir, 'place', id, '[1,2]'), /Неверный формат/);
-  assert.throws(() => project.writeItem(dir, 'place', 'abcdef123456', '{}'), /не найдена/);
+  const rescuedItem = project.writeItem(dir, 'place', 'abcdef123456', '{}');
+  assert.equal(rescuedItem.deleted, true);
+  assert.ok(rescuedItem.conflict);
+  assert.ok(fs.existsSync(path.join(dir, 'Конфликты', rescuedItem.conflict)));
   assert.throws(() => project.readItem(dir, 'place', '../x'), /Неверный идентификатор/);
   assert.throws(() => project.addItem(dir, 'chapter', null), /Неизвестный вид/);
 });
@@ -716,4 +723,44 @@ test('группировка заметок: создание, перемеще�
   );
   const parsed = JSON.parse(merged.toString('utf8'));
   assert.deepEqual(parsed.noteGroups, ['Локальная', 'Удалённая', 'Из заметки']);
+});
+
+test('mergeMeta объединяет пустые поля и комментарии существующих глав', () => {
+  const { mergeMeta } = require('../src/meta-merge');
+  const merged = mergeMeta(
+    Buffer.from(JSON.stringify({
+      name: 'P',
+      chapters: [{
+        id: 'ch0001',
+        title: 'Моя глава',
+        synopsis: '',
+        notes: 'Локальная заметка',
+        marker: null,
+        comments: [{ id: 'c1', text: 'Локальный' }],
+      }],
+    })),
+    Buffer.from(JSON.stringify({
+      name: 'P',
+      chapters: [{
+        id: 'ch0001',
+        title: 'Чужое название',
+        synopsis: 'Удалённый синопсис',
+        notes: 'Чужая заметка',
+        marker: 'red',
+        goal: 1500,
+        comments: [
+          { id: 'c1', text: 'Дубликат' },
+          { id: 'c2', text: 'Новый с другого устройства' },
+          { id: 'c2', text: 'Повтор в remote' },
+        ],
+      }],
+    })),
+  );
+  const ch = JSON.parse(merged.toString('utf8')).chapters[0];
+  assert.equal(ch.title, 'Моя глава');
+  assert.equal(ch.synopsis, 'Удалённый синопсис');
+  assert.equal(ch.notes, 'Локальная заметка');
+  assert.equal(ch.marker, 'red');
+  assert.equal(ch.goal, 1500);
+  assert.deepEqual(ch.comments.map((c) => c.id), ['c1', 'c2']);
 });

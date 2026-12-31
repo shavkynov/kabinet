@@ -116,9 +116,9 @@ const host = {
     async choose(ctx) {
       const where = await chooseBox({
         title: i18n.t('Где хранить проект?'),
-        message: i18n.t('Облако (Яндекс Диск, Nextcloud…) подключается по логину и паролю приложения. Папка на телефоне подходит, если синхронизацию ведёт другая программа.'),
+        message: i18n.t('Яндекс Диск подключается через вход в браузере. Папка на телефоне подходит, если синхронизацию ведёт другая программа.'),
         options: [
-          { label: i18n.t('Облако или сетевая папка (WebDAV)'), value: 'dav' },
+          { label: i18n.t('Яндекс Диск'), value: 'dav' },
           { label: i18n.t('Папка на телефоне'), value: 'saf' },
         ],
         cancel: i18n.t('Отмена'),
@@ -336,10 +336,12 @@ function showFatal(err) {
   try {
     const store = createIdbStore();
     let persistent = true;
+    let loadErr = null;
     try {
       fs.setStore(store);
       await fs.loadAll();
     } catch (e) {
+      loadErr = e;
       persistent = false;
       fs.setStore(null);
       console.error('storage unavailable:', e);
@@ -362,6 +364,20 @@ function showFatal(err) {
         try { localStorage.setItem('kabinet.mobile.device', savedDevice); } catch { /* не критично */ }
       } else {
         fs.writeFileSync(devFile, JSON.stringify({ device: host.device }), 'utf8');
+        await fs.flush();
+      }
+    } catch { /* хранилище недоступно */ }
+
+    // Восстанавливаем список облачных подключений из ФС приложения, если localStorage WebView сбросился.
+    try {
+      const davFile = '/Кабинет/_app/kv/dav-accounts.json';
+      const lsRaw = localStorage.getItem('kabinet.dav');
+      if ((!lsRaw || lsRaw === '{}') && fs.existsSync(davFile)) {
+        const savedDav = fs.readFileSync(davFile, 'utf8');
+        if (savedDav && savedDav.trim().startsWith('{')) localStorage.setItem('kabinet.dav', savedDav);
+      } else if (lsRaw && lsRaw !== '{}' && !fs.existsSync(davFile)) {
+        fs.mkdirSync('/Кабинет/_app/kv', { recursive: true });
+        fs.writeFileSync(davFile, lsRaw, 'utf8');
         await fs.flush();
       }
     } catch { /* хранилище недоступно */ }
@@ -462,7 +478,12 @@ function showFatal(err) {
     s.src = 'dist/app.js';
     s.onerror = () => showFatal(new Error('Не загрузился dist/app.js'));
     document.body.append(s);
-    if (!persistent) setTimeout(() => toast(i18n.t('Хранилище недоступно: проекты не сохранятся после закрытия. Сохраните ZIP.')), 800);
+    if (!persistent) {
+      const reason = loadErr ? String((loadErr && loadErr.message) || loadErr) : '';
+      setTimeout(() => toast(reason
+        ? i18n.t('Хранилище недоступно ({0}): проекты не сохранятся после закрытия. Сохраните ZIP.', reason)
+        : i18n.t('Хранилище недоступно: проекты не сохранятся после закрытия. Сохраните ZIP.')), 800);
+    }
   } catch (err) {
     showFatal(err);
   }

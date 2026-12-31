@@ -809,11 +809,40 @@ function readItem(dir, kind, id, { track = true } = {}) {
   }
 }
 
+function rescueDeletedWrite(dir, meta, id, ext, fallbackPrefix, text) {
+  const fromTrash = Array.isArray(meta.trash) ? [...meta.trash].reverse().find((e) => e && e.id === id) : null;
+  const label = (fromTrash && fromTrash.title) || `${fallbackPrefix} (${id})`;
+  const folder = path.join(dir, 'Конфликты');
+  fs.mkdirSync(folder, { recursive: true });
+  const { stamp, safeName } = require('./syncguard');
+  const head = `${stamp(new Date())} `;
+  const tail = ' (было на этом устройстве)';
+  let title = '';
+  for (const ch of safeName(label)) {
+    if (Buffer.byteLength(head + title + ch + tail, 'utf8') > 200) break;
+    title += ch;
+  }
+  const base = head + title + tail;
+  for (let n = 1; n <= 99; n += 1) {
+    const name = `${base}${n > 1 ? ` ${n}` : ''}${ext}`;
+    const target = path.join(folder, name);
+    try {
+      if (fs.readFileSync(target, 'utf8') === text) return name;
+      continue;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+    writeFileAtomic(target, text);
+    return name;
+  }
+  throw new Error('Копия в «Конфликты» уже существует и была изменена. Сохранение остановлено, чтобы не затереть её.');
+}
+
 function writeItem(dir, kind, id, text) {
   const k = kindOf(kind);
   if (typeof text !== 'string') throw new Error('Содержимое должно быть строкой.');
+  const file = itemFile(dir, kind, id);
   const meta = loadMeta(dir);
-  const title = meta[k.list][itemIndex(meta, kind, id)].title;
   let out = text;
   if (k.ext === 'json') {
     let parsed;
@@ -824,7 +853,12 @@ function writeItem(dir, kind, id, text) {
     }
     out = JSON.stringify(sanitizeCard(parsed), null, 2);
   }
-  const file = itemFile(dir, kind, id);
+  const i = meta[k.list].findIndex((c) => c.id === id);
+  if (i < 0) {
+    const prefix = { note: 'Заметка', character: 'Персонаж', place: 'Место', item: 'Предмет' }[kind] || 'Запись';
+    return { conflict: rescueDeletedWrite(dir, meta, id, `.${k.ext}`, prefix, out), deleted: true };
+  }
+  const title = meta[k.list][i].title;
   const conflict = guardWrite(dir, file, out, title);
   writeFileAtomic(file, out);
   return { conflict };
@@ -960,9 +994,13 @@ function readChapter(dir, id, { track = true } = {}) {
 
 function writeChapter(dir, id, text) {
   if (typeof text !== 'string') throw new Error('Текст главы должен быть строкой.');
-  const meta = loadMeta(dir);
-  const title = meta.chapters[findIndex(meta, id)].title; // пишем только в главы, которые есть в проекте
   const file = chapterFile(dir, id);
+  const meta = loadMeta(dir);
+  const i = meta.chapters.findIndex((c) => c.id === id);
+  if (i < 0) {
+    return { conflict: rescueDeletedWrite(dir, meta, id, '.md', 'Глава', text), deleted: true };
+  }
+  const title = meta.chapters[i].title; // пишем только в главы, которые есть в проекте
   const conflict = guardWrite(dir, file, text, title); // файл изменили снаружи: чужую версию сохраняем отдельно
   writeFileAtomic(file, text);
   return { conflict };

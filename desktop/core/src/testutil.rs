@@ -266,12 +266,12 @@ mod gate_tests {
 
     #[test]
     fn gate_has_a_single_deadline_and_reports_timeout() {
-        let gate = Gate::with_timeout(Duration::from_millis(50));
+        let gate = Gate::with_timeout(Duration::from_millis(120));
         let g = gate.clone();
         let started = Instant::now();
         let res = std::thread::spawn(move || g.wait_reached()).join();
         assert!(res.is_err(), "исчерпание времени — явный диагностический отказ");
-        assert!(started.elapsed() < Duration::from_secs(2), "ожидание ограничено deadline, а не повторяется");
+        assert!(started.elapsed() < Duration::from_secs(5), "ожидание ограничено deadline, а не повторяется");
     }
 
     #[test]

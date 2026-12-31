@@ -29,6 +29,7 @@ const { withTimeout } = require('../src/net-retry');
 const folderSync = require('../src/folder');
 const cloud = require('../src/cloud');
 const langcheck = require('../src/langcheck');
+const offlineRules = require('../src/offline-rules');
 const dict = require('../src/dict');
 const i18n = require('../src/i18n');
 const themes = require('../src/themes');
@@ -105,7 +106,8 @@ function createBackend(host, { session } = {}) {
 
   function autoBackup() {
     if (!currentDir) return null;
-    try { return backup.makeBackup(currentDir, { root: backupRoot(currentDir) }); } catch (err) {
+    // На Android не дублируем тяжёлые картинки/иконки в каждую из 30 копий внутри IndexedDB/RAM.
+    try { return backup.makeBackup(currentDir, { root: backupRoot(currentDir), skipMedia: true }); } catch (err) {
       console.error('backup failed:', err);
       return null;
     }
@@ -511,7 +513,7 @@ function createBackend(host, { session } = {}) {
   handle('project:search', (query) => searcher.searchProject(requireDir(), query));
   handle('project:replace', (find, repl, dry) => {
     const dir = requireDir();
-    if (!dry) backup.makeBackup(dir, { root: backupRoot(dir) });
+    if (!dry) backup.makeBackup(dir, { root: backupRoot(dir), skipMedia: true });
     return replacer.replaceProject(dir, find, repl, { dry: !!dry });
   });
 
@@ -556,7 +558,7 @@ function createBackend(host, { session } = {}) {
       }
     }
     if (!items.length) throw new Error(skipped.join('\n') || t('В файлах нет текста.'));
-    backup.makeBackup(dir, { root: backupRoot(dir) });
+    backup.makeBackup(dir, { root: backupRoot(dir), skipMedia: true });
     const out = project.importChapters(dir, items);
     return { project: out.project, ids: out.ids, skipped };
   });
@@ -1034,11 +1036,17 @@ function createBackend(host, { session } = {}) {
   handle('app:popupMenu', (x, y) => { if (host.popupMenu) host.popupMenu(x, y); return true; });
 
   // ----- проверка текста (LanguageTool) -----
-  handle('check:getConfig', () => loadCheck());
+  function withCheckFlags(cfg) {
+    const hasCustomServer = !!String(cfg.server || '').trim();
+    const mode = cfg.mode === 'online' ? 'online' : (cfg.mode === 'offline' ? 'offline' : (!hasCustomServer && !cfg.consent ? 'offline' : 'online'));
+    return { ...cfg, mode, offlineAvailable: true };
+  }
+  handle('check:getConfig', () => withCheckFlags(loadCheck()));
   handle('check:setConfig', (patch) => {
     const cur = loadCheck();
     const p = patch && typeof patch === 'object' ? patch : {};
     if ('consent' in p) cur.consent = !!p.consent;
+    if ('mode' in p) cur.mode = p.mode === 'online' ? 'online' : 'offline';
     if ('lang' in p) cur.lang = ['ru', 'en', 'auto'].includes(p.lang) ? p.lang : 'ru';
     if ('server' in p) {
       const v = String(p.server || '').trim();
@@ -1052,11 +1060,19 @@ function createBackend(host, { session } = {}) {
     if ('hiddenKinds' in p) cur.hiddenKinds = langcheck.cleanKinds(p.hiddenKinds);
     if ('words' in p) cur.words = strList(p.words);
     saveCheck(cur);
-    return cur;
+    return withCheckFlags(cur);
   });
   handle('check:run', async (paragraphs, extraWords) => {
-    const cfg = loadCheck();
+    const cfg = withCheckFlags(loadCheck());
     if (!Array.isArray(paragraphs)) throw new Error('Нет текста для проверки.');
+    if (cfg.mode === 'offline') {
+      const list = paragraphs.map(String);
+      emit('check:progress', { done: list.length, total: list.length });
+      return offlineRules.checkParagraphsOffline(list, {
+        hiddenKinds: langcheck.cleanKinds(cfg.hiddenKinds),
+        disabledRules: cfg.disabledRules,
+      });
+    }
     if (!cfg.consent && !langcheck.isLocalServer(cfg.server)) throw new Error('Сначала нужно разрешить отправку текста службе проверки.');
     if (checkCtl) checkCtl.abort();
     const ctl = new AbortController();

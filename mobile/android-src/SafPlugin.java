@@ -17,9 +17,15 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import android.os.ParcelFileDescriptor;
 import java.io.ByteArrayOutputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Доступ к обычной папке на телефоне или в облаке (Яндекс.Диск, Google Drive, Dropbox):
@@ -32,6 +38,21 @@ public class SafPlugin extends Plugin {
 
     private static final String PREFS = "kabinet-saf";
     private static final String KEY_URI = "folder-uri";
+    private static final long CACHE_TTL_MS = 30_000L;
+    // Все блокирующие запросы SAF идут в отдельном потоке, чтобы не тормозить поток моста Capacitor.
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final class CachedUri {
+        final Uri uri;
+        final long at;
+        CachedUri(Uri uri, long at) { this.uri = uri; this.at = at; }
+    }
+    private final Map<String, CachedUri> uriCache = new ConcurrentHashMap<>();
+
+    private void clearCacheFor(Uri tree) {
+        if (tree == null) { uriCache.clear(); return; }
+        String prefix = tree.toString() + "|";
+        uriCache.keySet().removeIf(k -> k.startsWith(prefix));
+    }
 
     // ---------- выбор папки ----------
 
@@ -95,6 +116,7 @@ public class SafPlugin extends Plugin {
         String given = call.getString("uri");
         String saved = (given != null && !given.isEmpty()) ? given : prefs().getString(KEY_URI, null);
         if (saved != null) {
+            clearCacheFor(Uri.parse(saved));
             try {
                 getContext().getContentResolver().releasePersistableUriPermission(
                         Uri.parse(saved),
@@ -110,112 +132,152 @@ public class SafPlugin extends Plugin {
     // последнюю выбранную нельзя — иначе проект уедет в чужую папку.
 
     @PluginMethod
-    public void list(PluginCall call) {
-        String rel = call.getString("path", "");
-        try {
-            Uri dir = resolve(call, rel, false);
-            JSArray items = new JSArray();
-            if (dir != null) {
-                Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(dir, DocumentsContract.getDocumentId(dir));
-                String[] cols = {
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE,
-                    DocumentsContract.Document.COLUMN_LAST_MODIFIED};
-                try (Cursor c = getContext().getContentResolver().query(children, cols, null, null, null)) {
-                    // null — провайдер не смог ответить. Пустым списком это быть не должно: синхронизация
-                    // приняла бы его за «в папке всё удалили».
-                    if (c == null) throw new Exception("Папка не отвечает. Попробуйте позже.");
-                    while (c.moveToNext()) {
-                        JSObject o = new JSObject();
-                        o.put("name", c.getString(0));
-                        o.put("dir", DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(1)));
-                        o.put("size", c.isNull(2) ? -1 : c.getLong(2));
-                        o.put("mtime", c.isNull(3) ? 0 : c.getLong(3));
-                        items.put(o);
+    public void list(final PluginCall call) {
+        final String rel = call.getString("path", "");
+        IO.execute(() -> {
+            try {
+                Uri tree = tree(call);
+                Uri dir = resolve(call, rel, false);
+                JSArray items = new JSArray();
+                if (dir != null) {
+                    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(dir, DocumentsContract.getDocumentId(dir));
+                    String[] cols = {
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED};
+                    try (Cursor c = getContext().getContentResolver().query(children, cols, null, null, null)) {
+                        // null — провайдер не смог ответить. Пустым списком это быть не должно: синхронизация
+                        // приняла бы его за «в папке всё удалили».
+                        if (c == null) throw new Exception("Папка не отвечает. Попробуйте позже.");
+                        long now = System.currentTimeMillis();
+                        String baseRel = (rel == null || rel.equals(".")) ? "" : rel.replaceAll("/+$", "");
+                        while (c.moveToNext()) {
+                            String docId = c.getString(0);
+                            String name = c.getString(1);
+                            boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2));
+                            if (docId != null && name != null) {
+                                String itemRel = baseRel.isEmpty() ? name : (baseRel + "/" + name);
+                                uriCache.put(tree.toString() + "|" + itemRel, new CachedUri(DocumentsContract.buildDocumentUriUsingTree(tree, docId), now));
+                            }
+                            JSObject o = new JSObject();
+                            o.put("name", name);
+                            o.put("dir", isDir);
+                            o.put("size", c.isNull(3) ? -1 : c.getLong(3));
+                            o.put("mtime", c.isNull(4) ? 0 : c.getLong(4));
+                            items.put(o);
+                        }
                     }
                 }
-            }
-            JSObject res = new JSObject();
-            res.put("items", items);
-            call.resolve(res);
-        } catch (Exception e) {
-            call.reject(String.valueOf(e.getMessage()));
-        }
-    }
-
-    @PluginMethod
-    public void read(PluginCall call) {
-        String rel = call.getString("path");
-        if (rel == null) { call.reject("Нет пути"); return; }
-        try {
-            Uri file = resolve(call, rel, false);
-            if (file == null) { call.reject("Файла нет: " + rel, "ENOENT"); return; }
-            try (InputStream in = getContext().getContentResolver().openInputStream(file)) {
-                if (in == null) { call.reject("Не удалось открыть: " + rel); return; }
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 JSObject res = new JSObject();
-                res.put("data", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
+                res.put("items", items);
                 call.resolve(res);
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
             }
-        } catch (Exception e) {
-            call.reject(String.valueOf(e.getMessage()));
-        }
+        });
     }
 
     @PluginMethod
-    public void write(PluginCall call) {
-        String rel = call.getString("path");
-        String b64 = call.getString("data");
+    public void read(final PluginCall call) {
+        final String rel = call.getString("path");
+        if (rel == null) { call.reject("Нет пути"); return; }
+        IO.execute(() -> {
+            try {
+                Uri file = resolve(call, rel, false);
+                if (file == null) { call.reject("Файла нет: " + rel, "ENOENT"); return; }
+                try (InputStream in = getContext().getContentResolver().openInputStream(file)) {
+                    if (in == null) { call.reject("Не удалось открыть: " + rel); return; }
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    JSObject res = new JSObject();
+                    res.put("data", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
+                    call.resolve(res);
+                }
+            } catch (Exception e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void write(final PluginCall call) {
+        final String rel = call.getString("path");
+        final String b64 = call.getString("data");
         if (rel == null || b64 == null) { call.reject("Нет данных"); return; }
-        try {
-            byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
-            Uri tree = tree(call);
-            Uri parent = resolve(call, parentOf(rel), true);
-            String name = baseName(rel);
-            Uri file = findChild(tree, parent, name);
-            if (file == null) {
-                file = DocumentsContract.createDocument(
-                        getContext().getContentResolver(), parent, "application/octet-stream", name);
+        IO.execute(() -> {
+            try {
+                byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                Uri tree = tree(call);
+                String normRel = rel.replaceAll("^/+|/+$", "");
+                Uri parent = resolve(call, parentOf(normRel), true);
+                String name = baseName(normRel);
+                String cacheKey = tree.toString() + "|" + normRel;
+                CachedUri cached = uriCache.get(cacheKey);
+                Uri file = (cached != null && (System.currentTimeMillis() - cached.at) < CACHE_TTL_MS) ? cached.uri : findChild(tree, parent, name);
+                if (file == null) {
+                    file = DocumentsContract.createDocument(
+                            getContext().getContentResolver(), parent, "application/octet-stream", name);
+                    if (file != null) uriCache.put(cacheKey, new CachedUri(file, System.currentTimeMillis()));
+                }
+                if (file == null) { call.reject("Не удалось создать: " + rel); return; }
+                try (ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(file, "rwt")) {
+                    if (pfd != null) {
+                        try (FileOutputStream fos = new FileOutputStream(pfd.getFileDescriptor())) {
+                            fos.write(bytes);
+                            fos.flush();
+                            try { fos.getFD().sync(); } catch (Exception ignored) { }
+                        }
+                    } else {
+                        try (OutputStream os = getContext().getContentResolver().openOutputStream(file, "wt")) {
+                            if (os == null) { call.reject("Не удалось записать: " + rel); return; }
+                            os.write(bytes);
+                            os.flush();
+                        }
+                    }
+                }
+                call.resolve();
+            } catch (Exception e) {
+                uriCache.clear();
+                call.reject(String.valueOf(e.getMessage()));
             }
-            if (file == null) { call.reject("Не удалось создать: " + rel); return; }
-            try (OutputStream os = getContext().getContentResolver().openOutputStream(file, "wt")) {
-                if (os == null) { call.reject("Не удалось записать: " + rel); return; }
-                os.write(bytes);
-                os.flush();
-            }
-            call.resolve();
-        } catch (Exception e) {
-            call.reject(String.valueOf(e.getMessage()));
-        }
+        });
     }
 
     @PluginMethod
-    public void remove(PluginCall call) {
-        String rel = call.getString("path");
+    public void remove(final PluginCall call) {
+        final String rel = call.getString("path");
         if (rel == null) { call.reject("Нет пути"); return; }
-        try {
-            Uri file = resolve(call, rel, false);
-            if (file != null) DocumentsContract.deleteDocument(getContext().getContentResolver(), file);
-            call.resolve();
-        } catch (Exception e) {
-            call.reject(String.valueOf(e.getMessage()));
-        }
+        IO.execute(() -> {
+            try {
+                Uri tree = tree(call);
+                Uri file = resolve(call, rel, false);
+                if (file != null) DocumentsContract.deleteDocument(getContext().getContentResolver(), file);
+                clearCacheFor(tree);
+                call.resolve();
+            } catch (Exception e) {
+                uriCache.clear();
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
     }
 
     @PluginMethod
-    public void mkdir(PluginCall call) {
-        String rel = call.getString("path");
+    public void mkdir(final PluginCall call) {
+        final String rel = call.getString("path");
         if (rel == null) { call.reject("Нет пути"); return; }
-        try {
-            resolve(call, rel, true);
-            call.resolve();
-        } catch (Exception e) {
-            call.reject(String.valueOf(e.getMessage()));
-        }
+        IO.execute(() -> {
+            try {
+                resolve(call, rel, true);
+                call.resolve();
+            } catch (Exception e) {
+                uriCache.clear();
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
     }
 
     // ---------- вспомогательное ----------
@@ -257,9 +319,15 @@ public class SafPlugin extends Plugin {
         Uri tree = tree(call);
         Uri cur = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
         if (rel == null || rel.isEmpty() || rel.equals(".")) return cur;
+        long now = System.currentTimeMillis();
+        StringBuilder acc = new StringBuilder();
         for (String seg : rel.split("/")) {
             if (seg.isEmpty() || seg.equals(".")) continue;
-            Uri child = findChild(tree, cur, seg);
+            if (acc.length() > 0) acc.append('/');
+            acc.append(seg);
+            String key = tree.toString() + "|" + acc;
+            CachedUri cached = uriCache.get(key);
+            Uri child = (cached != null && (now - cached.at) < CACHE_TTL_MS) ? cached.uri : findChild(tree, cur, seg);
             if (child == null) {
                 if (!create) return null;
                 child = DocumentsContract.createDocument(
@@ -267,6 +335,7 @@ public class SafPlugin extends Plugin {
                         DocumentsContract.Document.MIME_TYPE_DIR, seg);
                 if (child == null) throw new Exception("Не удалось создать папку: " + seg);
             }
+            uriCache.put(key, new CachedUri(child, now));
             cur = child;
         }
         return cur;

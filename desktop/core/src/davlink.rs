@@ -1,7 +1,7 @@
 //! Проект на компьютере, связанный с папкой на Яндекс Диске. Порт src/davlink.js.
 //! Фоновый поток: полный проход раз в 30 с, выгрузка через 4 с после правки (наблюдение за папкой).
-//! Служебного замка в облаке Rust-версия не пишет: `kabinet.lock` — отметка телефона
-//! «проект открыт на этом устройстве», она только читается человеком и не блокирует обмен.
+//! `kabinet.lock` — информационная отметка «проект открыт на этом устройстве»: Rust пишет и снимает её
+//! только если в папке нет свежей отметки другого устройства (и никогда не блокирует сам обмен).
 //! Проходы одного устройства идут строго по одному.
 use crate::foldersync::{is_syncable, FolderSync};
 use crate::store::{write_atomic, R};
@@ -20,6 +20,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PASS: Duration = Duration::from_secs(30);
 const PUSH_DELAY: Duration = Duration::from_secs(4);
+const LOCK_FILE: &str = "kabinet.lock";
+const LOCK_FRESH_MS: i64 = 3 * 60 * 1000;
+const LOCK_SKEW_MS: i64 = 5 * 60 * 1000;
+const LOCK_MS: Duration = Duration::from_secs(60);
 /// Граница ожидания потока при остановке: закрытие окна не должно висеть на join без границы.
 const STOP_BOUND: Duration = Duration::from_secs(5);
 
@@ -73,6 +77,7 @@ struct St {
     last_sync_start: i64,
     last_error: String,
     conflict: bool,
+    foreign_lock: Option<Value>,
 }
 
 struct Shared {
@@ -112,6 +117,8 @@ fn begin_pass(slots: &PassSlots, dir: &Path) -> Option<PassSlot> {
 
 struct Work {
     dir: PathBuf,
+    acc: Acc,
+    lock_written: Arc<AtomicBool>,
     shared: Arc<Shared>,
     sync: Arc<Mutex<FolderSync<Rm>>>,
     thread: Option<JoinHandle<()>>,
@@ -151,6 +158,7 @@ pub(crate) fn set_test_stop_bound(bound: Option<Duration>) {
 pub struct DavLink {
     data_dir: PathBuf,
     secret: Arc<dyn Secret>,
+    device: String,
     make_http: HttpFactory,
     on_event: OnEvent,
     cur: Mutex<Option<Work>>,
@@ -281,10 +289,52 @@ fn run_pass_until(
 }
 
 impl DavLink {
-    /// `device` сохранён в сигнатуре для совместимости: Rust не пишет отметку `kabinet.lock`
-    /// (это делает телефон), поэтому имя устройства пока не хранится.
-    pub fn new(data_dir: &Path, secret: Arc<dyn Secret>, _device: &str, make_http: HttpFactory, on_event: OnEvent) -> Self {
-        DavLink { data_dir: data_dir.to_path_buf(), secret, make_http, on_event, cur: Mutex::new(None), pass_slots: Arc::new(Mutex::new(HashSet::new())), config: Mutex::new(()) }
+    /// Свежий ли чужой замок (те же правила, что в src/cloud.js: LOCK_FRESH_MS / LOCK_SKEW_MS).
+    fn parse_foreign_lock(bytes: &[u8], me: &str, now: i64) -> Option<Value> {
+        let raw: Value = serde_json::from_slice(bytes).ok()?;
+        let dev = raw.get("device")?.as_str()?;
+        let time = raw.get("time")?.as_i64()?;
+        if dev == me { return None; }
+        let age = now - time;
+        if age < -LOCK_SKEW_MS || age >= LOCK_FRESH_MS { return None; }
+        Some(json!({ "device": dev, "time": time }))
+    }
+
+    fn refresh_lock(http: &HttpFactory, device: &str, acc: &Acc, owned: &AtomicBool, st: &Mutex<St>) {
+        use crate::remote::Remote;
+        let Ok(mut remote) = dav_of((http)(), acc, None) else { return };
+        let existing = match remote.read(LOCK_FILE) {
+            Ok(Some(b)) => Some(b),
+            Ok(None) => None,
+            Err(_) => return,
+        };
+        if let Some(b) = &existing {
+            if let Some(foreign) = Self::parse_foreign_lock(b, device, now_ms()) {
+                if let Ok(mut g) = st.lock() { g.foreign_lock = Some(foreign); }
+                // Свежую отметку другого устройства не перезаписываем.
+                return;
+            }
+        }
+        if let Ok(mut g) = st.lock() { g.foreign_lock = None; }
+        let payload = json!({ "device": device, "time": now_ms() }).to_string().into_bytes();
+        if remote.write(LOCK_FILE, &payload).is_ok() {
+            owned.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn release_lock_owned(http: &HttpFactory, device: &str, acc: &Acc) {
+        use crate::remote::Remote;
+        let Ok(mut remote) = dav_of((http)(), acc, None) else { return };
+        let Ok(Some(bytes)) = remote.read(LOCK_FILE) else { return };
+        let Ok(raw) = serde_json::from_slice::<Value>(&bytes) else { return };
+        if raw.get("device").and_then(|v| v.as_str()) == Some(device) {
+            let _ = remote.remove(LOCK_FILE);
+        }
+    }
+
+    pub fn new(data_dir: &Path, secret: Arc<dyn Secret>, device: &str, make_http: HttpFactory, on_event: OnEvent) -> Self {
+        let dev = if device.trim().is_empty() { "Компьютер".to_string() } else { device.trim().to_string() };
+        DavLink { data_dir: data_dir.to_path_buf(), secret, device: dev, make_http, on_event, cur: Mutex::new(None), pass_slots: Arc::new(Mutex::new(HashSet::new())), config: Mutex::new(()) }
     }
 
     fn links_file(&self) -> PathBuf { self.data_dir.join("dav-links.json") }
@@ -373,7 +423,11 @@ impl DavLink {
         let Some(mut w) = work else { return true };
         w.shared.stop.store(true, Ordering::SeqCst);
         w.shared.pass.store(true, Ordering::SeqCst);
-        join_bounded(&mut w)
+        let finished = join_bounded(&mut w);
+        if w.lock_written.load(Ordering::SeqCst) {
+            Self::release_lock_owned(&self.make_http, &self.device, &w.acc);
+        }
+        finished
     }
 
     pub fn start(&self, dir: &Path) -> bool {
@@ -413,13 +467,20 @@ impl DavLink {
             }
         };
         let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let lock_written = Arc::new(AtomicBool::new(false));
         let thread = {
             let (sh, sy, ev) = (shared.clone(), sync.clone(), self.on_event.clone());
+            let (http_f, dev, acc_c, lw) = (self.make_http.clone(), self.device.clone(), acc.clone(), lock_written.clone());
             std::thread::spawn(move || {
                 let mut last_pass = Instant::now().checked_sub(PASS - Duration::from_millis(1500)).unwrap_or_else(Instant::now);
+                let mut last_lock = Instant::now().checked_sub(LOCK_MS).unwrap_or_else(Instant::now);
                 while !sh.stop.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(250));
                     if sh.stop.load(Ordering::SeqCst) { break; }
+                    if last_lock.elapsed() >= LOCK_MS {
+                        last_lock = Instant::now();
+                        Self::refresh_lock(&http_f, &dev, &acc_c, &lw, &sh.st);
+                    }
                     let dirty = sh.dirty_at.lock().unwrap().map(|t| t.elapsed() >= PUSH_DELAY).unwrap_or(false);
                     if (dirty || last_pass.elapsed() >= PASS) && sh.manual_waiting.load(Ordering::SeqCst) == 0 {
                         *sh.dirty_at.lock().unwrap() = None;
@@ -430,7 +491,7 @@ impl DavLink {
                 let _ = done_tx.send(());
             })
         };
-        *self.cur.lock().unwrap() = Some(Work { dir: dir.to_path_buf(), shared, sync, thread: Some(thread), done: Some(done_rx), _watcher: watcher });
+        *self.cur.lock().unwrap() = Some(Work { dir: dir.to_path_buf(), acc, lock_written, shared, sync, thread: Some(thread), done: Some(done_rx), _watcher: watcher });
         true
     }
 
@@ -453,12 +514,15 @@ impl DavLink {
         let Some(acc) = self.link_of(dir) else { return json!({ "linked": false }) };
         let cur = self.cur.lock().unwrap();
         let w = cur.as_ref().filter(|w| w.dir == dir);
-        let (last, started, busy, err, conflict) = match w {
-            Some(w) => { let st = w.shared.st.lock().unwrap(); (st.last_sync, st.last_sync_start, w.shared.busy.load(Ordering::SeqCst), st.last_error.clone(), st.conflict) }
-            None => (0, 0, false, String::new(), false),
+        let (last, started, busy, err, conflict, foreign_lock) = match w {
+            Some(w) => {
+                let st = w.shared.st.lock().unwrap();
+                (st.last_sync, st.last_sync_start, w.shared.busy.load(Ordering::SeqCst), st.last_error.clone(), st.conflict, st.foreign_lock.clone())
+            }
+            None => (0, 0, false, String::new(), false, None),
         };
         json!({ "linked": true, "label": if acc.label.is_empty() { acc.url.clone() } else { acc.label.clone() }, "root": acc.root,
-                "lastSync": last, "lastSyncStart": started, "busy": busy, "error": err, "conflict": conflict })
+                "lastSync": last, "lastSyncStart": started, "busy": busy, "error": err, "conflict": conflict, "foreignLock": foreign_lock })
     }
 
     pub fn sync_now(&self) -> R<Value> {
@@ -895,6 +959,8 @@ mod tests {
         let handle = std::thread::spawn(|| std::thread::sleep(Duration::from_secs(12)));
         *d.cur.lock().unwrap() = Some(Work {
             dir: dir.clone(),
+            acc: acc(),
+            lock_written: Arc::new(AtomicBool::new(false)),
             shared: Arc::new(Shared {
                 dir: dir.clone(),
                 stop: Arc::new(AtomicBool::new(false)), pass: Arc::new(AtomicBool::new(false)), busy: AtomicBool::new(false),
@@ -1082,6 +1148,8 @@ mod tests {
         let sync = d.folder_sync(&dir, &acc()).unwrap();
         *d.cur.lock().unwrap() = Some(Work {
             dir: dir.clone(),
+            acc: acc(),
+            lock_written: Arc::new(AtomicBool::new(false)),
             shared: Arc::new(Shared {
                 dir: dir.clone(),
                 stop: Arc::new(AtomicBool::new(false)), pass: Arc::new(AtomicBool::new(false)),

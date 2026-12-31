@@ -43,7 +43,13 @@ function load() {
   try { const raw = JSON.parse(localStorage.getItem(KEY) || '{}'); return raw && typeof raw === 'object' ? raw : {}; } catch { return {}; }
 }
 function save(map) {
-  try { localStorage.setItem(KEY, JSON.stringify(map)); } catch { /* память окна недоступна */ }
+  const json = JSON.stringify(map);
+  try { localStorage.setItem(KEY, json); } catch { /* память окна недоступна */ }
+  try {
+    if (typeof window !== 'undefined' && window.kabinet && typeof window.kabinet.kvSet === 'function') {
+      Promise.resolve(window.kabinet.kvSet('dav-accounts', json)).catch(() => {});
+    }
+  } catch { /* резервная копия не критична */ }
 }
 
 // ---------- токен Яндекса в защищённом хранилище ----------

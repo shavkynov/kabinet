@@ -7,7 +7,7 @@ const DEFAULT_GOAL = 1000;
 const MIN_GOAL = 50;
 const MAX_GOAL = 50000;
 const DAY_CUTOFF_HOUR = 4;
-const KEEP_DAYS = 400;
+const KEEP_DAYS = 3650; // 10 лет истории: снимает потолок 401 дня у длинных серий
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function toIsoDate(d) {

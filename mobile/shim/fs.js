@@ -261,12 +261,16 @@ function flush() {
     else if (dirs.has(p)) puts.push({ p, dir: true });
     else dels.push(p);
   }
-  flushing = flushing.then(() => store.apply(puts, dels)).catch((e) => {
+  const next = flushing.then(() => store.apply(puts, dels).catch((e) => {
     for (const p of paths) dirty.add(p); // не вышло: попробуем ещё раз
     schedule();
     console.error('fs flush failed:', e);
-  });
-  return flushing;
+    throw e;
+  }));
+  // Внутренняя цепочка flushing не переходит в rejected, чтобы следующие flush() продолжали работу,
+  // но возвращаемый промис отклоняется при ошибке записи (например, QuotaExceededError).
+  flushing = next.catch(() => {});
+  return next;
 }
 
 function reset() { files.clear(); dirs.clear(); dirs.add('/'); dirty.clear(); fds.clear(); }

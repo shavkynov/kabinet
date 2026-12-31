@@ -486,6 +486,11 @@ async function reloadOpenDocs() {
     p2.id = null;
     await openPane2(other, true);
   }
+  if (typeof noteId !== 'undefined' && noteId) {
+    const nid = noteId;
+    noteId = null;
+    await openNote(nid, { reveal: false });
+  }
 }
 
 // Импорт глав из файлов Word, Markdown и текста: новые главы встают в конец проекта, открывается первая из них.

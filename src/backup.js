@@ -9,15 +9,17 @@ const crypto = require('crypto');
 
 const BACKUP_DIR = 'Резервные копии';
 const SKIP = new Set([BACKUP_DIR, 'Корзина', 'kabinet.lock']);
+const MEDIA_DIRS = new Set(['Картинки', 'Изображения']);
 const NAME_RE = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$/;
 
-function listFiles(root, rel = '') {
+function listFiles(root, rel = '', opts = {}) {
   const out = [];
   for (const entry of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
     const r = rel ? path.join(rel, entry.name) : entry.name;
     if (!rel && SKIP.has(entry.name)) continue;
+    if (!rel && opts.skipMedia && MEDIA_DIRS.has(entry.name)) continue;
     if (entry.name.endsWith('.tmp') || entry.name === '.DS_Store') continue;
-    if (entry.isDirectory()) out.push(...listFiles(root, r));
+    if (entry.isDirectory()) out.push(...listFiles(root, r, opts));
     else if (entry.isFile()) out.push(r);
   }
   return out.sort();
@@ -95,8 +97,8 @@ function copiesToKeep(all) {
  * Делает копию проекта. Возвращает имя папки копии или null, если менять было нечего.
  * root: папка для копий (по умолчанию «Резервные копии» внутри проекта).
  */
-function makeBackup(dir, { now = new Date(), root = defaultRoot(dir) } = {}) {
-  const files = listFiles(dir);
+function makeBackup(dir, { now = new Date(), root = defaultRoot(dir), skipMedia = false } = {}) {
+  const files = listFiles(dir, '', { skipMedia });
   if (files.length === 0) return null;
   const sig = signature(dir, files);
   const existing = listBackups(dir, root);

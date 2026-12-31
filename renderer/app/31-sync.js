@@ -82,7 +82,15 @@ async function applyExternal(files) {
     }
   }
 
-  // 3. Имена в тексте и счётчики.
+  // 3. Имена в тексте, картинки и счётчики.
+  if (typeof imageCache !== 'undefined') {
+    for (const f of set) {
+      if (f.startsWith('Картинки/') || f.startsWith('Изображения/')) {
+        const name = f.slice(f.indexOf('/') + 1);
+        imageCache.delete(name);
+      }
+    }
+  }
   if ([...set].some((f) => f.startsWith('Персонажи/') || f.startsWith('Места/') || f.startsWith('Предметы/'))) await refreshIndex();
   if ([...set].some((f) => f.startsWith('Главы/'))) refreshTotals();
 

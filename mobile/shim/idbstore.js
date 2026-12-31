@@ -20,9 +20,19 @@ function createIdbStore() {
     async loadAll() {
       const d = await db();
       return new Promise((resolve, reject) => {
-        const req = d.transaction(STORE, 'readonly').objectStore(STORE).getAll();
-        req.onsuccess = () => resolve(req.result);
+        // Читаем курсором, а не одним getAll(), чтобы не упереться в лимит размера IPC-сообщения Chromium.
+        const out = [];
+        const tx = d.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).openCursor();
+        req.onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (!cursor) { resolve(out); return; }
+          out.push(cursor.value);
+          cursor.continue();
+        };
         req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
       });
     },
     async apply(puts, dels) {

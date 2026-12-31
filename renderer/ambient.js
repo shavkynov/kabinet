@@ -240,8 +240,10 @@ export class Ambient {
     this._every(env, () => {
       const pops = Math.random() < 0.3 ? 2 + Math.floor(Math.random() * 3) : 1;
       for (let i = 0; i < pops; i++) {
-        setTimeout(() => {
-          if (!this.current) return;
+        const id = setTimeout(() => {
+          const pos = env.timers.indexOf(id);
+          if (pos >= 0) env.timers.splice(pos, 1);
+          if (!this.current || this.current.timers !== env.timers || env.ctx.state !== 'running') return;
           this._pop(env, {
             type: Math.random() < 0.5 ? 'highpass' : 'bandpass',
             freq: 1400 + Math.random() * 2200,
@@ -250,6 +252,7 @@ export class Ambient {
             dur: 0.005 + Math.random() * 0.018,
           });
         }, i * (12 + Math.random() * 30));
+        env.timers.push(id);
       }
     }, 70, 600);
   }

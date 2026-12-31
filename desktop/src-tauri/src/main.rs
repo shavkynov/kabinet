@@ -18,8 +18,66 @@ use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 
-/// Пароль облака лежит в связке ключей системы; в файле связей остаётся только ссылка «kr:…».
-struct KeyringSecret;
+/// Пароль облака лежит в связке ключей системы; в файле связей остаётся только ссылка «kr:…» / «st:…» / «fs:…».
+struct KeyringSecret {
+    #[cfg(not(any(windows, target_os = "macos")))]
+    data_dir: PathBuf,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl KeyringSecret {
+    fn new(_data_dir: &Path) -> Self { Self {} }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl KeyringSecret {
+    fn new(data_dir: &Path) -> Self { Self { data_dir: data_dir.to_path_buf() } }
+
+    fn key_hash(key: &str) -> String {
+        kabinet_core::foldersync::hash_bytes(key.as_bytes())
+    }
+
+    fn secret_file(&self, name: &str) -> Option<PathBuf> {
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(self.data_dir.join("secrets").join(name))
+    }
+
+    fn secret_tool_store(key: &str, pass: &str) -> Result<(), String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("secret-tool")
+            .args(["store", "--label=Кабинет: сетевая папка", "service", "kabinet-dav", "key", key])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(pass.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() { Ok(()) } else { Err("secret-tool завершился с ошибкой".into()) }
+    }
+
+    fn secret_tool_lookup(key: &str) -> Result<String, String> {
+        let out = std::process::Command::new("secret-tool")
+            .args(["lookup", "service", "kabinet-dav", "key", key])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() { return Err("Запись не найдена в связке ключей.".into()); }
+        let mut val = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
+        if val.ends_with('\n') { val.pop(); }
+        Ok(val)
+    }
+
+    fn secret_tool_clear(key: &str) {
+        let _ = std::process::Command::new("secret-tool")
+            .args(["clear", "service", "kabinet-dav", "key", key])
+            .output();
+    }
+}
 
 #[cfg(any(windows, target_os = "macos"))]
 impl Secret for KeyringSecret {
@@ -39,8 +97,68 @@ impl Secret for KeyringSecret {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 impl Secret for KeyringSecret {
-    fn seal(&self, _key: &str, _pass: &str) -> Result<String, String> { Err("Безопасное хранилище паролей на этой системе пока не подключено.".into()) }
-    fn open(&self, _key: &str, _sealed: &str) -> Result<String, String> { Err("Безопасное хранилище паролей на этой системе пока не подключено.".into()) }
+    fn seal(&self, key: &str, pass: &str) -> Result<String, String> {
+        if Self::secret_tool_store(key, pass).is_ok() {
+            return Ok(format!("st:{}", key));
+        }
+        // Резервное локальное хранилище с правами 0600 для окружений без Secret Service / libsecret.
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let hash = Self::key_hash(key);
+        let dir = self.data_dir.join("secrets");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку данных входа: {}", e))?;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let file = dir.join(&hash);
+        let tmp = dir.join(format!("{}.tmp", hash));
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| format!("Не удалось сохранить данные входа: {}", e))?;
+        f.write_all(pass.as_bytes()).map_err(|e| format!("Не удалось сохранить данные входа: {}", e))?;
+        let _ = f.sync_all();
+        drop(f);
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        std::fs::rename(&tmp, &file).map_err(|e| format!("Не удалось сохранить данные входа: {}", e))?;
+        Ok(format!("fs:{}", hash))
+    }
+    fn open(&self, key: &str, sealed: &str) -> Result<String, String> {
+        if sealed.starts_with("st:") {
+            return Self::secret_tool_lookup(key);
+        }
+        if let Some(hash) = sealed.strip_prefix("fs:") {
+            let file = self.secret_file(hash).ok_or_else(|| "Неверная ссылка на данные входа.".to_string())?;
+            return std::fs::read_to_string(file).map_err(|_| "Пароль не найден в защищённом хранилище.".to_string());
+        }
+        Err("Пароль не найден в защищённом хранилище.".into())
+    }
+    fn forget(&self, key: &str) {
+        Self::secret_tool_clear(key);
+        if let Some(file) = self.secret_file(&Self::key_hash(key)) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+fn load_ui_lang(data: &Path) -> bool {
+    std::fs::read_to_string(data.join("ui.json")).ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("lang").and_then(|x| x.as_str()).map(|s| s == "en"))
+        .unwrap_or(false)
+}
+
+fn save_ui_lang(data: &Path, lang: &str) {
+    let _ = std::fs::create_dir_all(data);
+    let mut obj = std::fs::read_to_string(data.join("ui.json")).ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("lang".into(), json!(if lang == "en" { "en" } else { "ru" }));
+    if let Ok(text) = serde_json::to_string_pretty(&Value::Object(obj)) {
+        let _ = store::write_atomic(&data.join("ui.json"), &text);
+    }
 }
 
 fn device_name() -> String {
@@ -647,7 +765,14 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             } else { app.exit(0); }
             Ok(json!(true))
         }
-        "app:setLang" => { LANG_EN.store(arg_str(a, 0).ok().as_deref() == Some("en"), std::sync::atomic::Ordering::SeqCst); { let h = app.clone(); let _ = app.run_on_main_thread(move || { if let Ok(m) = build_menu(&h) { let _ = h.set_menu(m); } }); } chk.set_lang_if_fixed(if arg_str(a, 0).ok().as_deref() == Some("en") { "en" } else { "ru" }); Ok(json!(true)) }
+        "app:setLang" => {
+            let next = if arg_str(a, 0).ok().as_deref() == Some("en") { "en" } else { "ru" };
+            LANG_EN.store(next == "en", std::sync::atomic::Ordering::SeqCst);
+            if let Ok(data) = app.path().app_data_dir() { save_ui_lang(&data, next); }
+            { let h = app.clone(); let _ = app.run_on_main_thread(move || { if let Ok(m) = build_menu(&h) { let _ = h.set_menu(m); } }); }
+            chk.set_lang_if_fixed(next);
+            Ok(json!(true))
+        }
         "app:about" => Ok(json!(true)),
         // Тема окна: системные элементы (заголовок, полосы прокрутки, диалоги) следуют выбору, а не только системе.
         // Цвета самого интерфейса задаёт renderer через data-theme; «system» и неизвестное значение отдают выбор системе.
@@ -845,9 +970,7 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             let text = arg_str(a, 1)?;
             if text.len() > 2_000_000 { return Err("Слишком большой объём данных.".into()); }
             std::fs::create_dir_all(file.parent().unwrap_or(&data)).map_err(|e| e.to_string())?;
-            let tmp = file.with_extension("json.tmp");
-            std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
+            store::write_atomic(&file, &text)?;
             Ok(json!(true))
         }
         "fonts:list" | "fonts:add" | "fonts:remove" | "sounds:list" | "sounds:read" | "sounds:add" | "sounds:remove" | "sounds:openFolder" => {
@@ -1132,6 +1255,7 @@ fn main() {
             }).build())
         .setup(|app| {
             let data = app.path().app_data_dir().map_err(|e| format!("Нет папки данных приложения: {}", e))?;
+            LANG_EN.store(load_ui_lang(&data), std::sync::atomic::Ordering::SeqCst);
             applog::init(&data.join("logs"));
             applog::info(format!("Запуск Кабинета {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH));
             let handle = app.handle().clone();
@@ -1148,7 +1272,7 @@ fn main() {
                     Event::Progress(phase, done, total) => { let _ = handle.emit("dav:event", json!({ "type": "progress", "phase": phase, "done": done, "total": total })); }
                 }
             });
-            let link = DavLink::new(&data, Arc::new(KeyringSecret), &device_name(),
+            let link = DavLink::new(&data, Arc::new(KeyringSecret::new(&data)), &device_name(),
                 Arc::new(|| Box::new(Retrying::new(UreqHttp::new())) as Box<dyn Http>), on_event);
             app.manage(Arc::new(DavApi::new(link)));
             // Возврат из браузера после входа в Яндекс: ссылка kabinet://oauth/yandex?… Чужие ссылки ядро игнорирует.
