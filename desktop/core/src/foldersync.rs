@@ -366,10 +366,12 @@ pub fn merge_meta(local: &[u8], remote: &[u8]) -> Option<Vec<u8>> {
             changed = true;
         }
     }
-    for (k, v) in r {
-        if !KNOWN_TOP_KEYS.contains(&k.as_str()) && !out.contains_key(k) {
-            out.insert(k.clone(), v.clone());
-            changed = true;
+    if let Some(rmap) = r.as_object() {
+        for (k, v) in rmap {
+            if !KNOWN_TOP_KEYS.contains(&k.as_str()) && !out.contains_key(k) {
+                out.insert(k.clone(), v.clone());
+                changed = true;
+            }
         }
     }
     let text = if changed { Some(serde_json::to_string_pretty(&Value::Object(out)).ok()?.into_bytes()) } else { None };

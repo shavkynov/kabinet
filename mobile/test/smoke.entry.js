@@ -326,6 +326,10 @@ const host = {
     async remove(relPath) { mediaMap.delete(relPath); },
   };
   const blobsMap = new Map();
+  fs.setStore({
+    loadAll: async () => [...mem.values()],
+    apply: async (puts, dels) => { for (const r of puts) mem.set(r.p, r); for (const p of dels) mem.delete(p); },
+  }, { delay: 1 });
   fs.setBlobStore({
     async read(p) { const v = blobsMap.get(p); return v ? new Uint8Array(v) : null; },
     async write(p, bytes) { blobsMap.set(p, new Uint8Array(bytes)); },
