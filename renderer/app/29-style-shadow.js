@@ -382,7 +382,10 @@ async function runStyleShadow() {
       return;
     }
     if (!snapshot.text.trim()) {
-      if (epoch === shadowEpoch) setShadowState(task, epoch, { status: 'empty', ok: false, categories });
+      if (epoch === shadowEpoch) {
+        fallbackStyleAnalysis();
+        setShadowState(task, epoch, { status: 'empty', ok: false, categories });
+      }
       return;
     }
     if (epoch !== shadowEpoch) return;

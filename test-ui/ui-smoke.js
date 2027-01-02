@@ -24,13 +24,15 @@ const server = http.createServer((req, res) => {
 
 // Подставной Tauri: настоящий мост (bridge.js) зовёт invoke('call', {channel, args}); отвечаем заготовками.
 function fakeTauri() {
-  const project = { name: 'Проба', mode: 'novel', chapters: [{ id: 'aaaaaa', title: 'Глава 1', words: 8 }], characters: [], places: [], items: [], notes: [], trash: [], analysisSkip: {}, goalUnit: 'words' };
+  const project = { name: 'Проба', mode: 'novel', chapters: [{ id: 'aaaaaa', title: 'Глава 1', words: 8 }, { id: 'cccccc', title: 'Глава 2', words: 25 }], characters: [], places: [], items: [], notes: [], trash: [], analysisSkip: {}, goalUnit: 'words' };
   const calls = [];
   window.__calls = calls;
   const handlers = {
     'recents:list': () => [],
     'project:openDialog': () => project,
-    'chapter:read': () => 'Он шёл по тёмной улице. Слизеринцы получили письма. Он был зол. Отряд осуществлял разведку. Он знал, что дом стоял, что сад шумел, что лес спал. Он имеет значение. Он поднял свою руку. Он вернулся обратно. «Я не пойду», — сказал он, — сказал он. Он почувствовал страх.',
+    'chapter:read': (id) => (id === 'cccccc'
+      ? 'Ветер гонит листья по аллее. Путник тихо идёт вдоль сквера. Он слышит шаги. Он бежит. Он ждёт. Он молчит. Путник остановился у ворот, где шумят деревья, и смотрит назад.'
+      : 'Он шёл по тёмной улице. Слизеринцы получили письма. Он был зол. Отряд осуществлял разведку. Он знал, что дом стоял, что сад шумел, что лес спал. Он имеет значение. Он поднял свою руку. Он вернулся обратно. «Я не пойду», — сказал он, — сказал он. Он почувствовал страх.'),
     'chapter:readMeta': () => ({}),
     'check:getDictionary': () => ['слизеринцы'],
     'sounds:list': () => ({}),
@@ -502,6 +504,74 @@ function fakeTauri() {
     ok(styleState.marks > 0, 'стиль: подсветка появилась в редакторе');
     ok(styleState.count !== '' && styleState.count !== '0', 'стиль: счётчик категории обновился');
   }
+  // клик по листу закрывает #stylePanel
+  await page.locator('.ProseMirror').first().click();
+  await page.waitForTimeout(100);
+  ok(await page.evaluate(() => !!document.getElementById('stylePanel')?.hidden), 'стиль: клик по листу закрывает #stylePanel');
+
+  // панель «Проверка» (части речи, ритм, времена, ошибки): закрывается по клику на лист и обновляется при смене главы
+  await page.locator('#btnCheck').click({ force: true });
+  await page.waitForSelector('#checkPanel', { state: 'visible', timeout: 3000 }).catch(() => {});
+  ok(await page.locator('#checkPanel').isVisible(), 'проверка: панель #checkPanel открылась');
+  await page.locator('#an_adv').check();
+  await page.evaluate(() => {
+    const showVerb = document.querySelector('#viewAnalysis input[data-anshow="verb"]');
+    if (showVerb && !showVerb.checked) showVerb.click();
+    const verbBox = document.getElementById('an_verb');
+    if (verbBox && !verbBox.checked) verbBox.click();
+  });
+  await page.waitForTimeout(150);
+  const posState = await page.evaluate(() => ({
+    verbs: document.querySelectorAll('.ProseMirror .an-verb').length,
+    verbCount: document.querySelector('#anCount_verb')?.textContent || '',
+  }));
+  ok(posState.verbs > 0 && posState.verbCount !== '', 'части речи: глаголы подсвечены и посчитаны');
+  await page.locator('.ProseMirror').first().click();
+  await page.waitForTimeout(100);
+  ok(await page.evaluate(() => !!document.getElementById('checkPanel')?.hidden), 'проверка: клик по листу закрывает #checkPanel');
+
+  await page.locator('#btnCheck').click({ force: true });
+  await page.waitForSelector('#checkPanel', { state: 'visible', timeout: 3000 }).catch(() => {});
+  await page.locator('#checkPanel .seg button[data-view="rhythm"]').click();
+  await page.locator('#an_rhythm').check();
+  await page.waitForTimeout(150);
+  const r1Bars = await page.locator('#rhythmBar i').count();
+  ok(r1Bars > 0, 'ритм: полоски предложений отрисованы для Главы 1');
+  await page.locator('.ProseMirror').first().click();
+  await page.waitForTimeout(100);
+  ok(await page.evaluate(() => !!document.getElementById('checkPanel')?.hidden), 'ритм: клик по листу закрывает #checkPanel');
+
+  // переключение на Главу 2 и повторное открытие #checkPanel сразу на вкладке «Ритм»
+  await page.getByText('Глава 2').first().click();
+  await page.waitForTimeout(300);
+  await page.locator('#btnCheck').click({ force: true });
+  await page.waitForSelector('#viewRhythm', { state: 'visible', timeout: 3000 }).catch(() => {});
+  const r2State = await page.evaluate(() => ({
+    bars: document.querySelectorAll('#rhythmBar i').length,
+    items: document.querySelectorAll('#rhythmList .rhythm-item').length,
+    marks: document.querySelectorAll('.ProseMirror .an-rhythm, .ProseMirror .an-rhythm-start').length,
+  }));
+  ok(r2State.bars === 7 && r2State.items >= 1 && r2State.marks > 0, `ритм: при повторном открытии #checkPanel сразу обновлён под Главу 2 (bars=${r2State.bars}, items=${r2State.items}, marks=${r2State.marks})`);
+
+  // вкладка «Времена» на Главе 2 находит сбой прошедшего «остановился» среди настоящего
+  await page.locator('#checkPanel .seg button[data-view="tense"]').click();
+  await page.waitForTimeout(150);
+  const tenseText = await page.locator('#tenseList').innerText();
+  ok(tenseText.includes('остановился'), 'времена: сбой «остановился» найден в Главе 2');
+  await page.locator('.ProseMirror').first().click();
+  await page.waitForTimeout(100);
+  ok(await page.evaluate(() => !!document.getElementById('checkPanel')?.hidden), 'времена: клик по листу закрывает #checkPanel');
+
+  // возврат на Главу 1 и очистка дополнительных галочек анализа
+  await page.getByText('Глава 1').first().click();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    for (const id of ['an_adv', 'an_verb', 'an_rhythm']) {
+      const box = document.getElementById(id);
+      if (box && box.checked) box.click();
+    }
+  });
+  await page.waitForTimeout(150);
 
   // переименование проекта: диалог и вызов моста
   await page.locator('#projectName').click({ button: 'right' });

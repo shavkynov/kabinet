@@ -19,8 +19,10 @@ function rhythmMessage(it) {
 }
 
 function renderRhythm() {
+  clearTimeout(rhythmTimer);
+  rhythmTimer = 0;
   const box = $('#rhythmList');
-  if (!box || !editor || $('#viewRhythm').hidden) return;
+  if (!box || !editor || ($('#checkPanel') && $('#checkPanel').hidden) || $('#viewRhythm').hidden) return;
   const res = scanRhythm(editor.state.doc);
   rhythmData = res;
   const st = res.stats;

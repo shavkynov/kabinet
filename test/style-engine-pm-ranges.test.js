@@ -14,6 +14,7 @@ const schema = new Schema({
     bullet_list: { content: 'list_item+', group: 'block' },
     list_item: { content: 'paragraph block*', defining: true },
     codeBlock: { content: 'text*', group: 'block', marks: '', code: true, defining: true },
+    horizontalRule: { group: 'block' },
     hardBreak: { inline: true, group: 'inline', selectable: false },
     image: { inline: true, group: 'inline', attrs: { src: { default: '' } } },
   },
@@ -40,6 +41,8 @@ function makeDoc() {
     p(t('😀 emoji')),
     p(img()),
     schema.node('codeBlock', null, [t('code text')]),
+    schema.node('horizontalRule'),
+    p(t('После\u00A0разделителя сцены.')),
     p(),
   ]);
 }
@@ -73,7 +76,7 @@ test('pm-ranges: snapshot text совпадает с doc.textBetween', () => {
 test('pm-ranges: обычные абзацы, вложенный список, blockquote и heading', () => {
   const doc = makeDoc();
   const snapshot = createDocumentSnapshot(doc);
-  for (const fragment of ['Первый абзац.', 'Пункт один', 'Вложенный пункт', 'Цитата', 'Заголовок']) {
+  for (const fragment of ['Первый абзац.', 'Пункт один', 'Вложенный пункт', 'Цитата', 'Заголовок', 'После\u00A0разделителя сцены.']) {
     const r = map(snapshot, [finding(snapshot, fragment)]).ranges;
     assert.equal(r.length, 1, fragment);
     assert.equal(doc.textBetween(r[0].from, r[0].to, '', ''), fragment, fragment);

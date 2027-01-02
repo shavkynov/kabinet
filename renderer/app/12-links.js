@@ -335,6 +335,10 @@ function setEditorContent(markdown, editable, keepView) {
   // setContent(…, false) не вызывает onUpdate: без этого смена главы не отменяла бы запрос прежней главы
   // и не запускала бы разбор новой (состояние тени оставалось бы от предыдущего документа).
   if (window.__styleShadowReady) scheduleStyleShadow();
+  if (!keepView && typeof hideAnalysisPop === 'function') hideAnalysisPop();
+  if (!keepView && typeof checker !== 'undefined' && checker && typeof checker.clear === 'function') checker.clear();
+  if (typeof renderTense === 'function') renderTense();
+  if (typeof renderRhythm === 'function') renderRhythm();
   area.scrollTop = keepView ? top : 0;
   if (keepView) twTarget = area.scrollTop; // «Машинка» не должна потом доезжать до старой цели
 

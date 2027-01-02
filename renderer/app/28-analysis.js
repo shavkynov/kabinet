@@ -310,8 +310,10 @@ function scheduleTense() {
 }
 
 function renderTense() {
+  clearTimeout(tenseTimer);
+  tenseTimer = 0;
   const box = $('#tenseList');
-  if (!box || !editor || $('#viewTense').hidden) return;
+  if (!box || !editor || ($('#checkPanel') && $('#checkPanel').hidden) || $('#viewTense').hidden) return;
   const res = scanTense(editor.state.doc, settings.tenseMode, analysisEngine(editor.state));
   tenseItems = res.items;
   const names = { present: t('настоящее'), past: t('прошедшее'), unknown: t('не определено') };

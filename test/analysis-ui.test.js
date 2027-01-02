@@ -339,3 +339,28 @@ test('движок (blocks): переиспользует UDPipe для част
   assert.equal(plain.result.stats.passive, 1);
   assert.equal(mod.analysisEngine(plain.state), null);
 });
+
+test('комплексная проверка прозы: части речи, пассив, ритм, времена, диалоги с ремаркой и стиль одновременно', () => {
+  const paras = [
+    'Путник стоит на перроне и тихо смотрит на дорогу. Ветер дует с моря. Он ждёт. Он молчит. Он слушает. Он вздыхает.',
+    'Дверь была открыта сторожем. Он увидел, как тень скользнула по стене, и сунул руки в свои карманы.',
+    '— Уходи. — У сторожа дрогнули пальцы. — Не возвращайся.',
+    'Путник остановился у ворот, где шумят сосны, и шагает дальше. Ветер гонит листья и треплет волосы.',
+  ];
+  const cats = {
+    verb: true, noun: true, adj: true, adv: true, passive: true,
+    repeat: true, tense: true, rhythm: true, tell: true, own: true,
+  };
+  const { result, state } = runBuild(mod, paras, { cats, longMin: 30, fillers: [], repeatWin: 25, tenseMode: 'auto' });
+  assert.ok(result.stats.verb >= 10, `глаголов: ${result.stats.verb}`);
+  assert.ok(result.stats.noun >= 10, `существительных: ${result.stats.noun}`);
+  assert.ok(result.stats.adv >= 1, `наречий: ${result.stats.adv}`);
+  assert.equal(result.stats.passive, 1, 'страдательный залог «была открыта»');
+  assert.ok(result.stats.tell >= 1, 'посредник «увидел, как»');
+  assert.equal(result.stats.own, 1, 'лишнее «свои карманы»');
+  assert.ok(result.stats.rhythm >= 1, 'цепочка коротких предложений и одинаковое начало «Он…»');
+  assert.ok(byClass(result.set, 'an-rhythm').length > 0 || byClass(result.set, 'an-rhythm-start').length > 0);
+  const ts = mod.scanTense(state.doc, 'auto', null);
+  assert.equal(ts.base, 'present');
+  assert.ok(ts.items.some((it) => state.doc.textBetween(it.from, it.to, '', '') === 'остановился'), 'сбой времени «остановился» среди настоящего');
+});

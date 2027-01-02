@@ -30,6 +30,19 @@ test('смена документа: setEditorContent запускает тен�
   const schedule = body.indexOf('scheduleStyleShadow()');
   assert.ok(load >= 0 && schedule > load, 'scheduleStyleShadow() должен вызываться после setContent');
   assert.match(body, /if \(window\.__styleShadowReady\) scheduleStyleShadow\(\)/);
+  assert.ok(body.indexOf('renderTense()') > load, 'renderTense() должен вызываться после setContent');
+  assert.ok(body.indexOf('renderRhythm()') > load, 'renderRhythm() должен вызываться после setContent');
+  assert.ok(body.indexOf('hideAnalysisPop()') > load, 'hideAnalysisPop() должен вызываться после setContent');
+  assert.ok(body.indexOf('checker.clear()') > load, 'checker.clear() должен вызываться после setContent при смене главы');
+});
+
+test('панель «Проверка»: openPanel обновляет вкладку «Ритм», а клик по листу закрывает #checkPanel', () => {
+  const chrome = fs.readFileSync(path.join(APP, '24-chrome.js'), 'utf8');
+  const sound = fs.readFileSync(path.join(APP, '25-sound.js'), 'utf8');
+  const openBody = functionBody(chrome, 'openPanel');
+  assert.match(openBody, /#viewRhythm[\s\S]*renderRhythm\(\)/);
+  assert.doesNotMatch(sound, /if\s*\(!\$\('#checkPanel'\)\.hidden\)\s*return;/);
+  assert.match(sound, /anyPanelOpen\(\)[\s\S]*closePanels\(\)/);
 });
 
 test('смена документа: основной редактор загружает текст только через setEditorContent', () => {

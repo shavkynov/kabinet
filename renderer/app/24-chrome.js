@@ -36,6 +36,9 @@ function openPanel(name) {
     renderTense();
     if (window.__styleShadowReady && typeof styleShadowEnabled === 'function' && styleShadowEnabled()) scheduleStyleShadow();
   }
+  if (name === 'check' && $('#viewRhythm') && !$('#viewRhythm').hidden) {
+    renderRhythm();
+  }
   // Клавиатура сразу работает внутри открытой панели (Tab, стрелки, пробел). Список замечаний не трогаем: там правят текст.
   if (name !== 'check') {
     const first = $(panel).querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])');

@@ -232,12 +232,20 @@ function wireChrome() {
     api.openSoundsFolder().catch((err) => showError(err.message));
   });
 
-  // клик мимо панели настроек закрывает её
+  // клик мимо панели настроек и всплывающих плашек закрывает их
   document.addEventListener('mousedown', (e) => {
-    if (!anyPanelOpen()) return;
-    if (e.target.closest('.panel') || e.target.closest('#chromeRight') || e.target.closest('#btnStartTheme')) return;
-    if (!$('#checkPanel').hidden) return; // список замечаний остаётся, пока вы правите текст
-    closePanels();
+    if (anyPanelOpen() && !e.target.closest('.panel, #chromeRight, #btnStartTheme, #anPop, dialog, .mob-modal, .ctx-menu')) {
+      closePanels();
+    }
+    const noteStyle = $('#noteStyleBox');
+    if (noteStyle && !noteStyle.hidden && !e.target.closest('#noteStyleBox, #btnNoteFont, dialog, .mob-modal, .ctx-menu')) {
+      noteStyle.hidden = true;
+      if ($('#btnNoteFont')) $('#btnNoteFont').classList.remove('on');
+    }
+    const cmtPop = $('#cmtPop');
+    if (cmtPop && !cmtPop.hidden && !e.target.closest('#cmtPop, #cmtBtn, dialog, .mob-modal, .ctx-menu')) {
+      hideCommentPop();
+    }
   });
 
   document.addEventListener('keydown', (e) => {
