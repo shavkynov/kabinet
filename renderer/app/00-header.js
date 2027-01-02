@@ -31,7 +31,7 @@ import { authorSheets } from '../src/terms.js';
 import { DEFAULT_FILLERS, cleanFiller, cleanFillerList, skipKey } from '../src/editing.js';
 import { loadRuns, addRun, mergeRuns, summarize as summarizeRuns } from '../src/challenge-history.js';
 import { writingDay, mergeStates, loadStreak, recordTypedWords, setDailyGoal, toggleRestDay, computeStreak, createWordTracker, trackDocDelta, renameTrackedProject, MIN_GOAL, MAX_GOAL } from '../src/streak.js';
-import { CHALLENGES, CHALLENGE_ORDER, getPreset, formatClock, formatElapsed, createSession, onInput as challengeOnInput, togglePause as challengeTogglePause, skipBreak as challengeSkipBreak, tick as challengeTick, exitSession as challengeExitSession, snapshot as challengeSnapshot } from '../src/challenge.js';
+import { CHALLENGES, CHALLENGE_ORDER, getPreset, formatClock, formatElapsed, createSession, onInput as challengeOnInput, togglePause as challengeTogglePause, skipBreak as challengeSkipBreak, tick as challengeTick, suspendForBackground as challengeSuspendBg, resumeFromBackground as challengeResumeBg, exitSession as challengeExitSession, snapshot as challengeSnapshot } from '../src/challenge.js';
 
 const api = window.kabinet;
 const sounds = new TypeSounds();

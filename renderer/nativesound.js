@@ -1,5 +1,5 @@
-// Звук клавиш через системный вывод (Rust) на macOS.
-// WKWebView усыпляет Web Audio, поэтому щелчки заранее рендерятся здесь (те же профили, что и в sounds.js)
+// Звук клавиш через системный вывод (Rust) на настольных ОС (macOS, Windows, Linux).
+// WebView может усыплять Web Audio, поэтому щелчки заранее рендерятся здесь (те же профили, что и в sounds.js)
 // и отправляются в Rust как PCM16. При любой ошибке звук возвращается на Web Audio.
 
 const KINDS = ['key', 'space', 'backspace', 'enter'];
@@ -12,6 +12,13 @@ const SECONDS = 0.6;
 
 export function isMac(nav = typeof navigator !== 'undefined' ? navigator : null) {
   return !!nav && /Mac/i.test(String(nav.platform || nav.userAgent || '')) && !/iPhone|iPad|Android/i.test(String(nav.userAgent || ''));
+}
+
+export function isDesktopPlatform(api, nav = typeof navigator !== 'undefined' ? navigator : null) {
+  if (api && ['darwin', 'win32', 'linux'].includes(api.platform)) return true;
+  if (api && api.platform === 'android') return false;
+  const ua = String((nav && (nav.userAgent || nav.platform)) || '');
+  return !/Android|iPhone|iPad/i.test(ua) && isMac(nav);
 }
 
 /** Float32 [-1..1] -> base64 PCM16 little-endian. */
@@ -41,7 +48,7 @@ export function pickUserBuffers(list, sel) {
 }
 
 export function createNativeSound(sounds, api) {
-  const ok = isMac() && api && typeof api.soundNativeInit === 'function' && typeof OfflineAudioContext !== 'undefined';
+  const ok = isDesktopPlatform(api) && api && typeof api.soundNativeInit === 'function' && typeof OfflineAudioContext !== 'undefined';
   let ready = false;
   let dead = !ok;
   let timer = 0;

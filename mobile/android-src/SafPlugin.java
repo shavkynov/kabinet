@@ -211,10 +211,14 @@ public class SafPlugin extends Plugin {
         IO.execute(() -> {
             try {
                 byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                checkRelPath(rel);
                 Uri tree = tree(call);
                 String normRel = rel.replaceAll("^/+|/+$", "");
-                Uri parent = resolve(call, parentOf(normRel), true);
                 String name = baseName(normRel);
+                if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+                    throw new Exception("Недопустимое имя файла: " + rel);
+                }
+                Uri parent = resolve(call, parentOf(normRel), true);
                 String cacheKey = tree.toString() + "|" + normRel;
                 CachedUri cached = uriCache.get(cacheKey);
                 Uri file = (cached != null && (System.currentTimeMillis() - cached.at) < CACHE_TTL_MS) ? cached.uri : findChild(tree, parent, name);
@@ -311,11 +315,24 @@ public class SafPlugin extends Plugin {
         return last.replace("%20", " ");
     }
 
+    private static void checkRelPath(String rel) throws Exception {
+        if (rel == null || rel.isEmpty() || rel.equals(".")) return;
+        if (rel.indexOf('\\') >= 0 || rel.indexOf('\0') >= 0) {
+            throw new Exception("Недопустимый путь: " + rel);
+        }
+        for (String seg : rel.split("/")) {
+            if (seg.equals("..")) {
+                throw new Exception("Недопустимый путь: " + rel);
+            }
+        }
+    }
+
     /**
      * Возвращает URI элемента по относительному пути ("Главы/abc.md") или null, если его нет.
      * create=true — недостающие папки создаются.
      */
     private Uri resolve(PluginCall call, String rel, boolean create) throws Exception {
+        checkRelPath(rel);
         Uri tree = tree(call);
         Uri cur = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
         if (rel == null || rel.isEmpty() || rel.equals(".")) return cur;

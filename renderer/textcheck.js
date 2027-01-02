@@ -364,11 +364,19 @@ export function initTextCheck(ctx) {
     const mode = avail && cfg.mode !== 'online' ? 'offline' : 'online';
     if (modeSel) modeSel.value = mode;
     const offline = avail && mode === 'offline';
+    const fullOffline = cfg.offlineSpell !== false && typeof api.suggestCheckWord === 'function';
     if (serverRow) serverRow.hidden = offline;
     if (kindsBox) kindsBox.hidden = offline;
     if (ltHint) ltHint.hidden = offline;
-    if (offlineHint) offlineHint.hidden = !offline;
-    if (commasRow) commasRow.hidden = !offline;
+    if (offlineHint) {
+      offlineHint.hidden = !offline;
+      if (offline) {
+        offlineHint.textContent = fullOffline
+          ? t('Офлайн-проверка ищет опечатки, повторы слов, непарные скобки и кавычки, лишние или пропущенные пробелы у знаков препинания, внутри скобок/кавычек и у тире, а также явные пропуски запятых. Сложный синтаксис и стилистику проверяет LanguageTool в онлайн-режиме.')
+          : t('На Android офлайн-проверка ищет повторы слов подряд, непарные скобки и кавычки, лишние пробелы и двойные знаки. Полная проверка орфографии и пунктуации доступна в онлайн-режиме (LanguageTool).');
+      }
+    }
+    if (commasRow) commasRow.hidden = !(offline && fullOffline);
     if (commasBox) commasBox.checked = !(cfg.disabledRules || []).includes('OFFLINE_RU_COMMA_BEFORE');
   }
 

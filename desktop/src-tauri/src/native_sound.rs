@@ -1,13 +1,11 @@
-//! Звук клавиш через системный аудиовывод (CoreAudio на macOS), в обход Web Audio окна.
+//! Звук клавиш через системный аудиовывод (CoreAudio / WASAPI / ALSA), в обход Web Audio окна.
 //!
-//! Зачем. Окно на macOS (WKWebView) усыпляет Web Audio при сворачивании и простое: контекст приходится
+//! Зачем. WebView на настольных ОС может усыплять Web Audio при сворачивании и простое: контекст приходится
 //! пересоздавать, и первые щелчки после паузы пропадают. Системный вывод из Rust окну не подчиняется.
 //!
 //! Как. Синтез звуков остаётся в окне: оно один раз рендерит варианты каждого звука в PCM и присылает сюда
 //! (`set_bank`), а на каждое нажатие отправляет лёгкую команду «играй» (`play`). Если вывода нет или он
-//! сломался, `init`/`play` возвращают ошибку, и окно остаётся на Web Audio.
-//!
-//! На других системах модуль не подключается к устройству: `init` возвращает «не поддерживается».
+//! сломался (например, в системе без аудиоустройства), `init`/`play` возвращают ошибку, и окно остаётся на Web Audio.
 
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
@@ -151,7 +149,6 @@ fn xorshift(state: &mut u64) -> u64 {
     x
 }
 
-#[cfg(target_os = "macos")]
 mod engine {
     use super::*;
     use rodio::buffer::SamplesBuffer;
@@ -201,16 +198,6 @@ mod engine {
                 }
             })
             .ok();
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-mod engine {
-    use super::*;
-    use std::sync::mpsc::{Receiver, SyncSender};
-
-    pub(super) fn spawn(_rx: Receiver<Msg>, ready: SyncSender<Result<(), String>>) {
-        let _ = ready.send(Err("Системный звук поддерживается только на macOS.".to_string()));
     }
 }
 

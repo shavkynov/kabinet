@@ -314,6 +314,51 @@ const host = {
   assert.ok(fourth && fourth.name === 'С чужим замком');
   host.confirm = async () => 0;
 
+  // Stage 3: mediaStore (шрифты/звуки вне memfs) и blobStore (картинки проекта вне IndexedDB и выгружаются при закрытии)
+  const mediaMap = new Map();
+  host.mediaStore = {
+    async list(relDir) {
+      const pre = `${relDir.replace(/\/+$/, '')}/`;
+      return [...mediaMap.keys()].filter((k) => k.startsWith(pre) && !k.slice(pre.length).includes('/')).map((k) => k.slice(pre.length)).sort();
+    },
+    async read(relPath) { const v = mediaMap.get(relPath); return v ? new Uint8Array(v) : null; },
+    async write(relPath, bytes) { mediaMap.set(relPath, new Uint8Array(bytes)); },
+    async remove(relPath) { mediaMap.delete(relPath); },
+  };
+  const blobsMap = new Map();
+  fs.setBlobStore({
+    async read(p) { const v = blobsMap.get(p); return v ? new Uint8Array(v) : null; },
+    async write(p, bytes) { blobsMap.set(p, new Uint8Array(bytes)); },
+    async remove(p) { blobsMap.delete(p); },
+  });
+  host.pickFiles = async () => [{ name: 'External.ttf', data: new Uint8Array([9, 8, 7]) }];
+  assert.deepEqual(await be2.api.addFonts(), ['External.ttf']);
+  assert.ok(mediaMap.has('fonts/External.ttf'), 'шрифт сохранён в mediaStore');
+  assert.ok(![...fs._files.keys()].some((k) => k.endsWith('External.ttf')), 'шрифт не лежит в memfs');
+  const extFonts = await be2.api.listFonts();
+  assert.equal(extFonts.length, 1);
+  await be2.api.removeFont('External.ttf');
+  assert.equal(mediaMap.has('fonts/External.ttf'), false);
+
+  const imgProj = await be2.api.createProject('С картинкой', 'novel');
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  host.pickFiles = async () => [{ name: 'pic.png', data: pngBytes }];
+  const imgName = await be2.api.pickImage();
+  assert.ok(imgName && imgName.endsWith('.png'));
+  await fs.flush();
+  const imgPath = [...fs._files.keys()].find((k) => k.endsWith(`/${imgName}`));
+  assert.ok(imgPath && blobsMap.has(imgPath), 'картинка записана в blobStore');
+  assert.equal(mem.get(imgPath).ext, true, 'в IndexedDB лежит только stub без data');
+  await be2.api.closeProject();
+  assert.equal(fs._files.get(imgPath).data, null, 'после закрытия проекта буфер картинки выгружен из RAM');
+  const recentsAfterImg = await be2.api.listRecents();
+  await be2.api.openRecent(recentsAfterImg.find((r) => r.name === 'С картинкой').path);
+  const readBackImg = await be2.api.readImage(imgName);
+  assert.ok(readBackImg && readBackImg.length > 0, 'при повторном открытии картинка подгрузилась из blobStore');
+  await be2.api.closeProject();
+  fs.setBlobStore(null);
+  host.mediaStore = null;
+
   // каждый вызов call('канал') в api телефона имеет обработчик, а каждый api.метод(), который зовёт окно, в api есть
   const channels = [...BACKEND_SRC.matchAll(/call\('([a-zA-Z:]+)'/g)].map((m) => m[1]);
   const missing = channels.filter((c) => !be2.handlers[c]);

@@ -65,6 +65,13 @@
       <div class="start-actions">
         <button id="btnOpen" type="button" class="secondary">Открыть папку…</button>
         <button id="btnOpenCloud" type="button" class="secondary" title="Проект, который лежит в Яндекс Диске">Открыть из облака…</button>
+        <button id="btnSampleProject" type="button" class="secondary" hidden>Открыть пример проекта</button>
+        <button type="button" id="startStreak" class="secondary start-streak" title="Серия дней" aria-label="Серия дней" aria-expanded="false">
+          <svg class="ic" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8.5 1.8c.4 2.4-1.3 3.7-2 4.7-.9 1.2-1.5 2.2-1.5 3.6a3 3 0 0 0 6 0c0-1.6-.9-3.1-2.2-4.4.1 1.1-.4 1.9-1.1 2.3.1-1.7 1.3-3.4.8-6.2z"/>
+          </svg>
+          <span class="st-lbl">Серия</span> <b id="startStreakNum" translate="no">0</b>
+        </button>
       </div>
       <p class="start-legal">Некоммерческий проект. Программа распространяется бесплатно и создана без использования чужого исходного кода и чужих материалов; открытые библиотеки (Tauri, TipTap, ProseMirror и др.) применяются на условиях их лицензий.</p>
       <div class="start-lang" role="group" aria-label="Язык интерфейса">
@@ -1041,6 +1048,27 @@
 
   <dialog id="syncDialog">
     <div id="syncBody"></div>
+  </dialog>
+
+  <dialog id="conflictsDialog" aria-labelledby="conflictsTitle">
+    <div class="sync-head">
+      <h2 id="conflictsTitle">Конфликты синхронизации</h2>
+      <button id="conflictsClose" type="button" class="sync-x" aria-label="Закрыть" title="Закрыть">×</button>
+    </div>
+    <p id="conflictsEmpty" class="hint" hidden>В папке «Конфликты» пока пусто.</p>
+    <div id="conflictsLayout" class="conflicts-layout">
+      <div id="conflictsList" class="conflicts-list" role="listbox" aria-label="Файлы конфликтов"></div>
+      <div class="conflicts-pane">
+        <div id="conflictsMeta" class="hint"></div>
+        <textarea id="conflictsPreview" class="conflicts-preview" readonly spellcheck="false" aria-label="Содержимое копии"></textarea>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button id="conflictsOpenFolder" type="button" class="secondary" hidden>Открыть папку «Конфликты»</button>
+      <button id="conflictsCopy" type="button" class="secondary" disabled>Скопировать текст</button>
+      <button id="conflictsDelete" type="button" class="secondary" disabled>Удалить копию</button>
+      <button id="conflictsRestore" type="button" class="primary" disabled>Добавить отдельной главой</button>
+    </div>
   </dialog>
 
   <dialog id="renameProjectDialog">

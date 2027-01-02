@@ -108,6 +108,18 @@ function wireChips() {
   document.addEventListener('pointerup', wakeAudio, true);
   document.addEventListener('click', wakeAudio, true);
   document.addEventListener('keydown', wakeAudio, true);
+
+  const resumeAmbientOnReturn = () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!ambientNeedsRestart || !settings.ambientOn || !project) return;
+    sounds.warmUp(false);
+    if (sounds.ctx && sounds.ctx.state === 'running') applyAmbient();
+  };
+  document.addEventListener('visibilitychange', resumeAmbientOnReturn);
+  window.addEventListener('focus', resumeAmbientOnReturn);
+  window.addEventListener('kabinet:window-focus', (e) => {
+    if (e && e.detail && e.detail.focused) resumeAmbientOnReturn();
+  });
 }
 
 function toggleFocusMode(force) {

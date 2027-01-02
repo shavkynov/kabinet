@@ -5,13 +5,17 @@
 
 const P = require('./path');
 
-const files = new Map(); // путь → { data: Buffer, mtimeMs }
+const files = new Map(); // путь → { data: Buffer | null, mtimeMs, external?: boolean, size?: number }
 const dirs = new Set(['/']);
 let store = null;
+let blobStore = null;
 const dirty = new Set();
 let timer = null;
 let flushing = Promise.resolve();
 let flushDelay = 250;
+
+const BLOB_PATH_RE = /^\/Кабинет\/Проекты\/[^/]+\/(?:Картинки|Изображения)\/[^/]+$/;
+const isBlobPath = (p) => !!blobStore && BLOB_PATH_RE.test(p) && !p.endsWith('.tmp');
 
 const B = () => globalThis.Buffer;
 
@@ -71,6 +75,7 @@ function readFileSync(p, opts) {
   const n = norm(p);
   const f = files.get(n);
   if (!f) { if (dirs.has(n)) throw err('EISDIR', 'read', p); throw err('ENOENT', 'open', p); }
+  if (f.external && !f.data) throw err('ENOENT', 'open', p);
   const enc = typeof opts === 'string' ? opts : opts && opts.encoding;
   return enc ? f.data.toString(enc) : B().from(f.data); // копия: у вызывающего свой буфер
 }
@@ -80,7 +85,10 @@ const existsSync = (p) => { const n = norm(p); return files.has(n) || dirs.has(n
 function statSync(p) {
   const n = norm(p);
   const f = files.get(n);
-  if (f) return { size: f.data.length, mtimeMs: f.mtimeMs, mtime: new Date(f.mtimeMs), isFile: () => true, isDirectory: () => false };
+  if (f) {
+    const sz = f.data ? f.data.length : (f.size || 0);
+    return { size: sz, mtimeMs: f.mtimeMs, mtime: new Date(f.mtimeMs), isFile: () => true, isDirectory: () => false };
+  }
   if (dirs.has(n)) return { size: 0, mtimeMs: 0, mtime: new Date(0), isFile: () => false, isDirectory: () => true };
   throw err('ENOENT', 'stat', p);
 }
@@ -126,7 +134,8 @@ function writeFileSync(target, data, opts) {
   const n = norm(target);
   if (dirs.has(n)) throw err('EISDIR', 'open', target);
   ensureParents(n);
-  files.set(n, { data: toBuf(data, enc), mtimeMs: Date.now() });
+  const buf = toBuf(data, enc);
+  files.set(n, { data: buf, size: buf.length, external: isBlobPath(n), mtimeMs: Date.now() });
   mark(n);
 }
 
@@ -237,15 +246,62 @@ const watch = () => ({ close() {}, on() {} });
 // ---------- сохранение на диск ----------
 
 function setStore(s, opts) { store = s; if (opts && opts.delay != null) flushDelay = opts.delay; }
+function setBlobStore(bs) { blobStore = bs || null; }
 
 async function loadAll() {
   if (!store) return;
   const rows = await store.loadAll();
   for (const r of rows) {
-    if (r.dir) dirs.add(r.p);
-    else files.set(r.p, { data: B().from(r.data), mtimeMs: r.m || 0 });
+    if (r.dir) {
+      dirs.add(r.p);
+      continue;
+    }
+    if (r.ext) {
+      files.set(r.p, { data: null, external: true, size: r.size || 0, mtimeMs: r.m || 0 });
+      continue;
+    }
+    if (r.data && isBlobPath(r.p)) {
+      // Однократная миграция картинок из IndexedDB в нативное файловое хранилище.
+      try {
+        const u8 = new Uint8Array(r.data);
+        await blobStore.write(r.p, u8);
+        await store.apply([{ p: r.p, dir: false, ext: true, size: u8.byteLength, m: r.m || 0 }], []);
+        files.set(r.p, { data: null, external: true, size: u8.byteLength, mtimeMs: r.m || 0 });
+        continue;
+      } catch (e) {
+        console.error('blob migrate failed:', r.p, e);
+      }
+    }
+    const buf = B().from(r.data);
+    files.set(r.p, { data: buf, size: buf.length, mtimeMs: r.m || 0 });
   }
   dirs.add('/');
+}
+
+async function hydratePrefix(prefix) {
+  if (!blobStore || !prefix) return;
+  const pre = `${norm(prefix)}/`;
+  for (const [k, f] of files.entries()) {
+    if (!k.startsWith(pre) || !f.external || f.data) continue;
+    try {
+      const bytes = await blobStore.read(k);
+      if (bytes) {
+        const buf = B().from(bytes);
+        files.set(k, { data: buf, external: true, size: buf.length, mtimeMs: f.mtimeMs });
+      }
+    } catch (e) {
+      console.error('blob hydrate failed:', k, e);
+    }
+  }
+}
+
+function evictExternalExcept(keepPrefix) {
+  const keep = keepPrefix ? `${norm(keepPrefix)}/` : null;
+  for (const [k, f] of files.entries()) {
+    if (!isBlobPath(k) || !f.data || dirty.has(k)) continue;
+    if (keep && k.startsWith(keep)) continue;
+    files.set(k, { data: null, external: true, size: f.data.length, mtimeMs: f.mtimeMs });
+  }
 }
 
 function flush() {
@@ -256,17 +312,37 @@ function flush() {
   if (!paths.length) return flushing;
   const puts = [];
   const dels = [];
+  const blobWrites = [];
+  const blobDels = [];
   for (const p of paths) {
-    if (files.has(p)) { const f = files.get(p); puts.push({ p, dir: false, data: new Uint8Array(f.data), m: f.mtimeMs }); }
-    else if (dirs.has(p)) puts.push({ p, dir: true });
-    else dels.push(p);
+    if (files.has(p)) {
+      const f = files.get(p);
+      if (isBlobPath(p)) {
+        const sz = f.data ? f.data.length : (f.size || 0);
+        puts.push({ p, dir: false, ext: true, size: sz, m: f.mtimeMs });
+        if (f.data) blobWrites.push([p, new Uint8Array(f.data)]);
+      } else if (f.data) {
+        puts.push({ p, dir: false, data: new Uint8Array(f.data), m: f.mtimeMs });
+      }
+    } else if (dirs.has(p)) {
+      puts.push({ p, dir: true });
+    } else {
+      dels.push(p);
+      if (blobStore && BLOB_PATH_RE.test(p)) blobDels.push(p);
+    }
   }
-  const next = flushing.then(() => store.apply(puts, dels).catch((e) => {
-    for (const p of paths) dirty.add(p); // не вышло: попробуем ещё раз
-    schedule();
-    console.error('fs flush failed:', e);
-    throw e;
-  }));
+  const next = flushing.then(async () => {
+    try {
+      for (const [p, bytes] of blobWrites) await blobStore.write(p, bytes);
+      await store.apply(puts, dels);
+      for (const p of blobDels) await blobStore.remove(p).catch(() => {});
+    } catch (e) {
+      for (const p of paths) dirty.add(p); // не вышло: попробуем ещё раз
+      schedule();
+      console.error('fs flush failed:', e);
+      throw e;
+    }
+  });
   // Внутренняя цепочка flushing не переходит в rejected, чтобы следующие flush() продолжали работу,
   // но возвращаемый промис отклоняется при ошибке записи (например, QuotaExceededError).
   flushing = next.catch(() => {});
@@ -279,5 +355,5 @@ module.exports = {
   readFileSync, existsSync, statSync, readdirSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync, rmSync, rmdirSync,
   renameSync, copyFileSync, cpSync, openSync, closeSync, fsyncSync, watch,
   // служебное (не из node:fs)
-  setStore, loadAll, flush, reset, onNodeChange, unmute, _files: files, _dirs: dirs,
+  setStore, setBlobStore, loadAll, hydratePrefix, evictExternalExcept, flush, reset, onNodeChange, unmute, _files: files, _dirs: dirs,
 };

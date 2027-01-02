@@ -42,6 +42,14 @@ function init() {
   $('#btnNewNovel').addEventListener('click', () => askNewProject('novel'));
   $('#btnNewStories').addEventListener('click', () => askNewProject('stories'));
   $('#btnOpen').addEventListener('click', openProjectFromDialog);
+  if ($('#btnSampleProject') && typeof api.createSampleProject === 'function') {
+    $('#btnSampleProject').addEventListener('click', async () => {
+      try {
+        const proj = await api.createSampleProject();
+        if (proj) enterProject(proj);
+      } catch (err) { showError(err.message); }
+    });
+  }
 
   enterConfirms($('#nameDialog'), $('#projectNameInput'));
   const dlg = $('#nameDialog');

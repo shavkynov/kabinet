@@ -321,6 +321,7 @@ function saveMeta(dir, meta) {
 function view(dir, meta) {
   return {
     name: meta.name || path.basename(dir),
+    newerVersion: typeof meta.version === 'number' && meta.version > 1,
     defaultGoal: meta.defaultGoal ?? null,
     projectGoal: meta.projectGoal ?? null,
     analysisSkip: meta.analysisSkip ?? {},

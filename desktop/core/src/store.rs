@@ -547,6 +547,7 @@ pub fn view(dir: &Path, meta: &Map<String, Value>) -> Value {
     })).collect()).unwrap_or_default();
     json!({
         "name": name,
+        "newerVersion": meta.get("version").and_then(|v| v.as_i64()).map(|v| v > 1).unwrap_or(false),
         "defaultGoal": get("defaultGoal"),
         "projectGoal": get("projectGoal"),
         "analysisSkip": meta.get("analysisSkip").cloned().unwrap_or_else(|| json!({})),
@@ -1575,6 +1576,163 @@ pub fn read_image(dir: &Path, file: &str) -> R<Value> {
 fn base64(data: &[u8]) -> String {
     use ::base64::Engine as _;
     ::base64::engine::general_purpose::STANDARD.encode(data)
+}
+
+// ---------- конфликты синхронизации ----------
+
+fn check_conflict_name(name: &str) -> R<String> {
+    let s = name.trim();
+    if s.is_empty() || s.starts_with('.') || s.ends_with(".tmp") || s.contains('/') || s.contains('\\') || s == ".." {
+        return Err("Неверное имя файла конфликта.".into());
+    }
+    Ok(s.to_string())
+}
+
+pub fn conflicts_list(dir: &Path) -> R<Vec<String>> {
+    let cdir = dir.join(crate::syncguard::CONFLICT_DIR);
+    let Ok(rd) = fs::read_dir(&cdir) else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if !ft.is_file() { continue; }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name.ends_with(".tmp") { continue; }
+        out.push(name);
+    }
+    out.sort();
+    out.reverse();
+    Ok(out)
+}
+
+pub fn conflicts_read(dir: &Path, name: &str) -> R<Value> {
+    let safe = check_conflict_name(name)?;
+    let full = dir.join(crate::syncguard::CONFLICT_DIR).join(&safe);
+    let bytes = fs::read(&full).map_err(|_| "Файл конфликта не найден.".to_string())?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let is_md = safe.to_ascii_lowercase().ends_with(".md");
+    Ok(json!({ "name": safe, "text": text, "isMarkdown": is_md }))
+}
+
+pub fn conflicts_delete(dir: &Path, name: &str) -> R<bool> {
+    let safe = check_conflict_name(name)?;
+    let full = dir.join(crate::syncguard::CONFLICT_DIR).join(&safe);
+    if full.exists() {
+        fs::remove_file(&full).map_err(|e| format!("Не удалось удалить файл конфликта: {}", e))?;
+    }
+    Ok(true)
+}
+
+pub fn conflicts_restore(dir: &Path, name: &str) -> R<Value> {
+    let safe = check_conflict_name(name)?;
+    let full = dir.join(crate::syncguard::CONFLICT_DIR).join(&safe);
+    let bytes = fs::read(&full).map_err(|_| "Файл конфликта не найден.".to_string())?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if safe.to_ascii_lowercase().ends_with(".md") {
+        let added = add_chapter(dir, None)?;
+        let cid = added["id"].as_str().ok_or_else(|| "Не удалось создать главу.".to_string())?.to_string();
+        let stem = &safe[..safe.len().saturating_sub(3)];
+        let title: String = format!("Конфликт: {}", stem).chars().take(80).collect();
+        rename_chapter(dir, &cid, &title)?;
+        write_chapter(dir, &cid, &text)?;
+        return Ok(json!({ "kind": "chapter", "id": cid, "project": open_project(dir)? }));
+    }
+    Ok(json!({ "kind": "other", "text": text }))
+}
+
+// ---------- пример проекта для первого запуска ----------
+
+pub fn create_sample_project(parent_dir: &Path, en: bool) -> R<(PathBuf, Value)> {
+    fs::create_dir_all(parent_dir).map_err(|e| format!("Не удалось создать папку проектов: {}", e))?;
+    let base = if en { "Welcome to Kabinet" } else { "Знакомство с Кабинетом" };
+    let mut dir = parent_dir.join(base);
+    let mut n = 2usize;
+    while dir.exists() {
+        dir = parent_dir.join(format!("{} {}", base, n));
+        n += 1;
+    }
+    let proj = create_project(&dir, base, Some("novel"))?;
+    let ch_id = proj["chapters"][0]["id"].as_str().unwrap_or("").to_string();
+
+    if en {
+        rename_chapter(&dir, &ch_id, "Opening Scene")?;
+        write_chapter(&dir, &ch_id, concat!(
+            "Rain tapped steadily against the tall windows of the Old Lighthouse. Alexey set a brass kettle on the stove and opened the leather notebook he had kept since autumn.\n\n",
+            "Try clicking the underlined names above — Kabinet automatically links characters and places in your manuscript to their cards in the left panel. On the right you can keep synopses, chapter notes, comments, and standalone notes.\n\n",
+            "Open the chapter board by clicking the project title at the top left, start a timed writing challenge from the bottom bar, or try distraction-free mode. Everything is saved automatically to plain files on your device."
+        ))?;
+        write_chapter_meta(&dir, &ch_id, &json!({
+            "synopsis": "Alexey arrives at the Old Lighthouse and begins writing down the events of the autumn.",
+            "notes": "You can keep quick chapter reminders here — they never get exported into the final book."
+        }))?;
+        let ch = add_item_in_group(&dir, "character", None, None)?;
+        let cid = ch["id"].as_str().unwrap_or("");
+        rename_item(&dir, "character", cid, "Alexey")?;
+        write_item(&dir, "character", cid, &json!({
+            "short": "Former cartographer who spends the winter tending the Old Lighthouse.",
+            "aliases": ["Alex"],
+            "protagonist": true,
+            "fields": [
+                { "name": "Character", "value": "Observant, calm, keeps detailed journals." },
+                { "name": "Goals and fears", "value": "Finish the coastal chronicle before the spring storms." }
+            ]
+        }).to_string())?;
+        let pl = add_item_in_group(&dir, "place", None, None)?;
+        let pid = pl["id"].as_str().unwrap_or("");
+        rename_item(&dir, "place", pid, "Old Lighthouse")?;
+        write_item(&dir, "place", pid, &json!({
+            "short": "A stone tower on the northern cape overlooking the bay.",
+            "aliases": ["Lighthouse"],
+            "fields": [
+                { "name": "Atmosphere", "value": "Smell of salt, warm lamp light, creaking wooden stairs." }
+            ]
+        }).to_string())?;
+        add_note_group(&dir, "Plot")?;
+        let nt = add_item_in_group(&dir, "note", None, Some("Plot"))?;
+        let nid = nt["id"].as_str().unwrap_or("");
+        rename_item(&dir, "note", nid, "Ending Ideas")?;
+        write_item(&dir, "note", nid, "In the final chapter the lantern is lit again during the first clear night of spring.")?;
+    } else {
+        rename_chapter(&dir, &ch_id, "Первая сцена")?;
+        write_chapter(&dir, &ch_id, concat!(
+            "Дождь ровно стучал по высоким стёклам, когда Алексей поставил на плиту медный чайник и раскрыл тетрадь. За окном в тумане угадывался Старый маяк — единственная точка на мысу, где ещё держался тёплый свет.\n\n",
+            "Нажмите на подчёркнутые имена в тексте: Кабинет сам находит упоминания персонажей и мест и связывает их с карточками в левой панели. Справа можно вести синопсис, заметки к главе, комментарии и отдельные заметки по группам.\n\n",
+            "Нажмите на название проекта в левом верхнем углу, чтобы открыть доску глав со стикерами, или запустите режим вызова в нижней строке. Все тексты автоматически сохраняются в обычные файлы на вашем устройстве."
+        ))?;
+        write_chapter_meta(&dir, &ch_id, &json!({
+            "synopsis": "Алексей устраивается на мысу у Старого маяка и открывает тетрадь с записями.",
+            "notes": "Здесь удобно держать короткие пометки к главе — в экспорт книги они не попадают."
+        }))?;
+        let ch = add_item_in_group(&dir, "character", None, None)?;
+        let cid = ch["id"].as_str().unwrap_or("");
+        rename_item(&dir, "character", cid, "Алексей")?;
+        write_item(&dir, "character", cid, &json!({
+            "short": "Бывший картограф, приехавший перезимовать на северный мыс.",
+            "aliases": ["Алёша"],
+            "protagonist": true,
+            "fields": [
+                { "name": "Характер", "value": "Наблюдательный, спокойный, привык записывать всё в тетрадь." },
+                { "name": "Цели и страхи", "value": "Успеть дописать хронику побережья до весенних штормов." }
+            ]
+        }).to_string())?;
+        let pl = add_item_in_group(&dir, "place", None, None)?;
+        let pid = pl["id"].as_str().unwrap_or("");
+        rename_item(&dir, "place", pid, "Старый маяк")?;
+        write_item(&dir, "place", pid, &json!({
+            "short": "Каменная башня на скалистом мысу над заливом.",
+            "aliases": ["Маяк"],
+            "fields": [
+                { "name": "Атмосфера", "value": "Запах соли, тихий гул ветра и тёплый свет керосиновой лампы." }
+            ]
+        }).to_string())?;
+        add_note_group(&dir, "Замысел")?;
+        let nt = add_item_in_group(&dir, "note", None, Some("Замысел"))?;
+        let nid = nt["id"].as_str().unwrap_or("");
+        rename_item(&dir, "note", nid, "Идеи к финалу")?;
+        write_item(&dir, "note", nid, "В финальной главе фонарь на башне снова зажигается в первую ясную весеннюю ночь.")?;
+    }
+
+    let final_proj = open_project(&dir)?;
+    Ok((dir, final_proj))
 }
 
 #[cfg(test)]

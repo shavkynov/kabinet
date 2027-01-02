@@ -38,6 +38,11 @@ function fakeTauri() {
     'project:stats': () => ({ chapters: [{ id: 'aaaaaa', words: 8, chars: 50 }], words: 8, chars: 50 }),
     'cards:index': () => [],
     'project:rename': (name) => { project.name = name; return project; },
+    'project:createSample': () => project,
+    'conflicts:list': () => ['2026-12-31 12-00-00 Глава 1 (с другого устройства).md'],
+    'conflicts:read': (name) => ({ name, text: 'Текст из конфликтной копии.', isMarkdown: true }),
+    'conflicts:delete': () => true,
+    'conflicts:restore': () => ({ kind: 'chapter', id: 'bbbbbb', project }),
     'spell:check': (w) => (w === 'Слизеринцы' || w === 'слизеринцы' ? { available: true, ok: false, suggestions: ['слизеринцев', 'слизерины'] } : { available: true, ok: true, suggestions: [] }),
     'style:parse': async (text, id) => {
       await new Promise((resolve) => setTimeout(resolve, Number(window.__styleDelay) || 0));
@@ -233,6 +238,13 @@ function fakeTauri() {
   const ok = (cond, label) => { checks.push([cond, label]); };
 
   ok(await page.locator('#btnNewNovel').count() === 1, 'стартовая страница: кнопка «Роман»');
+  ok(await page.locator('#btnSampleProject').isVisible(), 'стартовая страница: кнопка примера видна при пустом списке');
+  await page.click('#startStreak');
+  await page.waitForTimeout(100);
+  ok(await page.locator('#streakPop').isVisible(), 'стартовая страница: окно серии открывается вне проекта');
+  await page.click('#startStreak');
+  await page.waitForTimeout(80);
+  ok(await page.locator('#conflictsDialog').count() === 1, 'диалог конфликтов присутствует в DOM');
   ok(errors.length === 0, 'запуск без исключений: ' + errors.join(' | '));
 
   // открыть проект и проверить редактор

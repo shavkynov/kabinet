@@ -354,6 +354,24 @@ pub fn merge_meta(local: &[u8], remote: &[u8]) -> Option<Vec<u8>> {
             changed = true;
         }
     }
+    const KNOWN_TOP_KEYS: [&str; 20] = [
+        "app", "version", "name", "mode", "chapters", "characters", "places", "items", "notes", "trash",
+        "templates", "projectGoal", "analysisSkip", "words", "customIcons", "noteGroups", "deadline",
+        "defaultGoal", "goalUnit", "charLimit",
+    ];
+    if let Some(rv) = r.get("version").and_then(|x| x.as_i64()) {
+        let lv = l.get("version").and_then(|x| x.as_i64()).unwrap_or(1);
+        if rv > lv {
+            out.insert("version".into(), json!(rv));
+            changed = true;
+        }
+    }
+    for (k, v) in r {
+        if !KNOWN_TOP_KEYS.contains(&k.as_str()) && !out.contains_key(k) {
+            out.insert(k.clone(), v.clone());
+            changed = true;
+        }
+    }
     let text = if changed { Some(serde_json::to_string_pretty(&Value::Object(out)).ok()?.into_bytes()) } else { None };
     // слова словаря (добавленные на другом устройстве) сливаются тем же проходом
     merge_meta_words(text.as_deref().unwrap_or(local), remote).or(text)

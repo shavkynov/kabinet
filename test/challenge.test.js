@@ -8,6 +8,8 @@ const {
   togglePause,
   skipBreak,
   tick,
+  suspendForBackground,
+  resumeFromBackground,
   exitSession,
   snapshot,
   formatClock,
@@ -41,13 +43,13 @@ describe('challenge engine: общие свойства и форматиров�
 });
 
 describe('challenge engine: Спринт и шахматная пауза', () => {
-  it('выигрывает при наборе цели слов и корректно считает чистую прибавку', () => {
+  it('выигрывает при наборе цели слов и не откатывает счёт при удалении слов', () => {
     const s = createSession('sprint', { presetId: '15m', targetWords: 5, durationSec: 60 });
     onInput(s, { wordDelta: 3, inserted: true }, 1000);
-    onInput(s, { wordDelta: -2, inserted: false }, 2000); // удалили 2 слова -> 1 слово
-    assert.equal(s.words, 1);
+    onInput(s, { wordDelta: -2, inserted: false }, 2000); // удаление не уменьшает прогресс спринта
+    assert.equal(s.words, 3);
 
-    onInput(s, { wordDelta: 4, inserted: true }, 3000);
+    onInput(s, { wordDelta: 2, inserted: true }, 3000);
     assert.equal(s.status, 'won');
     assert.equal(s.words, 5);
   });
@@ -126,6 +128,22 @@ describe('challenge engine: Марафонец', () => {
     const ev = tick(s, 100_000);
     assert.deepEqual(ev, ['won']);
     assert.equal(s.status, 'won');
+  });
+
+  it('не проваливается при сворачивании на телефоне (suspendForBackground / resumeFromBackground)', () => {
+    const s = createSession('marathon', { presetId: '15m', durationSec: 120, maxIdleMs: 60_000 });
+    onInput(s, { wordDelta: 5, inserted: true }, 0);
+    // Через 20 с приложение свернули на 3 минуты (180 с)
+    suspendForBackground(s, 20_000);
+    assert.equal(tick(s, 150_000).length, 0);
+    assert.equal(s.status, 'running');
+    // Вернулись через 180 с -> осталось 100 с цели и 40 с запаса простоя
+    resumeFromBackground(s, 200_000);
+    assert.equal(s.status, 'running');
+    assert.equal(snapshot(s, 200_000).remainingMs, 100_000);
+    // Если после возвращения реально простаивать > 40 с (в сумме > 60 с), марафон честно проигрывает
+    assert.deepEqual(tick(s, 241_000), ['failed']);
+    assert.equal(s.failReason, 'idle');
   });
 });
 

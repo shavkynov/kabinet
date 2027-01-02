@@ -30,6 +30,120 @@ function davClose() {
   if (dlg.open) dlg.close();
 }
 
+let conflictsWired = false;
+let conflictsSelected = null;
+let conflictsCurrentText = '';
+
+async function renderConflictsList(selectName = null) {
+  const listEl = $('#conflictsList');
+  const emptyEl = $('#conflictsEmpty');
+  const layoutEl = $('#conflictsLayout');
+  const previewEl = $('#conflictsPreview');
+  const metaEl = $('#conflictsMeta');
+  const btnCopy = $('#conflictsCopy');
+  const btnDel = $('#conflictsDelete');
+  const btnRestore = $('#conflictsRestore');
+  const btnOpenFolder = $('#conflictsOpenFolder');
+  const isMob = !!(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'));
+  if (btnOpenFolder) btnOpenFolder.hidden = isMob || !api.dav;
+
+  let files = [];
+  try { files = await api.listConflicts(); } catch (e) { showError(e.message); return; }
+  listEl.textContent = '';
+  conflictsSelected = null;
+  conflictsCurrentText = '';
+  previewEl.value = '';
+  metaEl.textContent = '';
+
+  const has = Array.isArray(files) && files.length > 0;
+  emptyEl.hidden = has;
+  layoutEl.hidden = !has;
+  btnCopy.disabled = true;
+  btnDel.disabled = true;
+  btnRestore.disabled = true;
+  if (!has) return;
+
+  const pick = async (name) => {
+    conflictsSelected = name;
+    for (const b of listEl.querySelectorAll('.conflict-item')) {
+      b.classList.toggle('active', b.dataset.name === name);
+    }
+    metaEl.textContent = name;
+    previewEl.value = '';
+    btnCopy.disabled = true;
+    btnDel.disabled = false;
+    btnRestore.disabled = true;
+    try {
+      const data = await api.readConflict(name);
+      if (conflictsSelected !== name) return;
+      conflictsCurrentText = (data && data.text) || '';
+      previewEl.value = conflictsCurrentText;
+      btnCopy.disabled = !conflictsCurrentText;
+      btnRestore.disabled = !(data && data.isMarkdown);
+    } catch (e) {
+      if (conflictsSelected === name) showError(e.message);
+    }
+  };
+
+  for (const f of files) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'conflict-item';
+    b.dataset.name = f;
+    b.setAttribute('translate', 'no');
+    b.textContent = f;
+    b.addEventListener('click', () => { pick(f); });
+    listEl.append(b);
+  }
+  const initial = (selectName && files.includes(selectName)) ? selectName : files[0];
+  await pick(initial);
+}
+
+async function openConflictsDialog() {
+  if (!project || typeof api.listConflicts !== 'function') return;
+  const dlg = $('#conflictsDialog');
+  if (!dlg) return;
+  if (!conflictsWired) {
+    conflictsWired = true;
+    $('#conflictsClose').addEventListener('click', () => { if (dlg.open) dlg.close(); });
+    $('#conflictsOpenFolder').addEventListener('click', () => {
+      api.dav('openConflicts').catch((e) => showError(e.message));
+    });
+    $('#conflictsCopy').addEventListener('click', async () => {
+      if (!conflictsCurrentText) return;
+      try {
+        await navigator.clipboard.writeText(conflictsCurrentText);
+        setStatus('ok', t('Текст скопирован.'));
+      } catch (e) { showError(e.message); }
+    });
+    $('#conflictsDelete').addEventListener('click', async () => {
+      if (!conflictsSelected) return;
+      const target = conflictsSelected;
+      if (!(await askConfirm(t('Удалить копию «{0}»?', target), t('Удалить')))) return;
+      try {
+        await api.deleteConflict(target);
+        await renderConflictsList();
+      } catch (e) { showError(e.message); }
+    });
+    $('#conflictsRestore').addEventListener('click', async () => {
+      if (!conflictsSelected) return;
+      const target = conflictsSelected;
+      try {
+        await flush();
+        const res = await api.restoreConflict(target);
+        if (dlg.open) dlg.close();
+        if (res && res.project) {
+          enterProject(res.project);
+          if (res.id) await openDoc('chapter', res.id);
+          setStatus('ok', t('Версия добавлена отдельной главой в конец проекта.'));
+        }
+      } catch (e) { showError(e.message); }
+    });
+  }
+  if (!dlg.open) dlg.showModal();
+  await renderConflictsList();
+}
+
 function davFail(box, err) {
   box.textContent = tdom(String((err && err.message) || err));
   box.hidden = false;
@@ -66,8 +180,8 @@ async function davHome() {
       nodes.push(davEl('p', 'sync-line err', t('Проект, похоже, открыт на другом устройстве: {0}', st.foreignLock.device)));
     }
     nodes.push(davEl('p', 'hint', t('Правки уходят в облако сами через несколько секунд после изменения. Чужие подтягиваются раз в полминуты.')));
-    if (st.conflict && !(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'))) {
-      actions.append(davBtn(t('Открыть папку «Конфликты»'), () => api.dav('openConflicts').catch((e) => showError(e.message))));
+    if (project && typeof api.listConflicts === 'function') {
+      actions.append(davBtn(t('Конфликты синхронизации…'), () => { davClose(); openConflictsDialog(); }));
     }
     actions.append(
       davBtn(t('Как это работает'), () => api.dav('info').catch((e) => showError(e.message))),
@@ -86,8 +200,8 @@ async function davHome() {
       ? t('Проект лежит только на этом компьютере. Его копию можно хранить в облаке (Яндекс Диск, Mail.ru, Nextcloud и другие) и открывать на телефоне и других компьютерах.')
       : t('Проект, который лежит в облаке, можно открыть здесь: он скопируется на этот компьютер и будет синхронизироваться.')));
     nodes.push(davEl('p', 'hint', t('Нужны логин и пароль приложения от облака: подсказка появится на следующем шаге.')));
-    if (st.conflict && !(typeof document !== 'undefined' && document.body && document.body.classList.contains('mob'))) {
-      actions.append(davBtn(t('Открыть папку «Конфликты»'), () => api.dav('openConflicts').catch((e) => showError(e.message))));
+    if (project && typeof api.listConflicts === 'function') {
+      actions.append(davBtn(t('Конфликты синхронизации…'), () => { davClose(); openConflictsDialog(); }));
     }
     actions.append(
       davBtn(t('Как это работает'), () => api.dav('info').catch((e) => showError(e.message))),

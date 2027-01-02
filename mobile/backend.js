@@ -16,6 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const project = require('../src/project');
+const { createSampleProject } = require('../src/sample-project');
 const recents = require('../src/recents');
 const backup = require('../src/backup');
 const searcher = require('../src/search');
@@ -132,9 +133,12 @@ function createBackend(host, { session } = {}) {
   }
 
   async function openAt(dir, link) {
+    if (typeof fs.hydratePrefix === 'function') await fs.hydratePrefix(dir);
     const proj = project.openProject(dir);
     if (currentDir) await leaveCurrentFolder();
     setCurrent(dir);
+    await flushFs();
+    if (typeof fs.evictExternalExcept === 'function') fs.evictExternalExcept(dir);
     recents.add(recentsFile(), { path: dir, name: proj.name });
     autoBackup();
     startFolder(dir, link || linkOf(dir));
@@ -453,6 +457,14 @@ function createBackend(host, { session } = {}) {
     return proj;
   });
 
+  handle('project:createSample', async () => {
+    const { dir, project: proj } = createSampleProject(PROJECTS, { lang: i18n.getLang() });
+    await leaveCurrentFolder();
+    setCurrent(dir);
+    recents.add(recentsFile(), { path: dir, name: proj.name });
+    return proj;
+  });
+
   handle('project:openDialog', async () => {
     const list = projectList();
     const options = list.map((p) => ({ label: p.name, value: p.dir }));
@@ -608,6 +620,8 @@ function createBackend(host, { session } = {}) {
     await releaseFolderLock();
     stopFolder();
     setCurrent(null);
+    await flushFs();
+    if (typeof fs.evictExternalExcept === 'function') fs.evictExternalExcept(null);
     return true;
   });
 
@@ -701,13 +715,33 @@ function createBackend(host, { session } = {}) {
       .reverse();
   });
 
-  handle('conflicts:restore', async (fileName) => {
-    const dir = requireDir();
-    const base = path.basename(String(fileName || ''));
-    if (!base || base !== fileName || base.startsWith('.') || base.endsWith('.tmp')) {
+  function conflictFilePath(dir, fileName) {
+    const raw = String(fileName || '');
+    const base = path.basename(raw);
+    if (!base || base !== raw || base.startsWith('.') || base.endsWith('.tmp') || raw.includes('/') || raw.includes('\\') || base === '..') {
       throw new Error('Неверное имя файла конфликта.');
     }
-    const full = path.join(dir, 'Конфликты', base);
+    return { base, full: path.join(dir, 'Конфликты', base) };
+  }
+
+  handle('conflicts:read', (fileName) => {
+    const dir = requireDir();
+    const { base, full } = conflictFilePath(dir, fileName);
+    if (!fs.existsSync(full)) throw new Error('Файл конфликта не найден.');
+    const text = fs.readFileSync(full, 'utf8');
+    return { name: base, text, isMarkdown: /\.md$/i.test(base) };
+  });
+
+  handle('conflicts:delete', (fileName) => {
+    const dir = requireDir();
+    const { full } = conflictFilePath(dir, fileName);
+    if (fs.existsSync(full)) fs.unlinkSync(full);
+    return true;
+  });
+
+  handle('conflicts:restore', async (fileName) => {
+    const dir = requireDir();
+    const { base, full } = conflictFilePath(dir, fileName);
     if (!fs.existsSync(full)) throw new Error('Файл конфликта не найден.');
     const buf = fs.readFileSync(full);
     if (/\.md$/i.test(base)) {
@@ -762,6 +796,7 @@ function createBackend(host, { session } = {}) {
         return folderStatus();
       }
     }
+    if (typeof fs.hydratePrefix === 'function') await fs.hydratePrefix(currentDir);
     startFolder(currentDir, link, { pull: false });
     await pullChanges(true);
     return folderStatus();
@@ -864,7 +899,16 @@ function createBackend(host, { session } = {}) {
 
   // ----- шрифты -----
   const familyFromFile = (file) => path.basename(file).replace(FONT_EXT, '').replace(/["'\\]/g, '').trim() || 'Шрифт';
-  handle('fonts:list', () => {
+  handle('fonts:list', async () => {
+    if (host.mediaStore) {
+      const names = (await host.mediaStore.list('fonts')).filter((f) => FONT_EXT.test(f)).sort();
+      const out = [];
+      for (const f of names) {
+        const data = await host.mediaStore.read(`fonts/${f}`);
+        if (data) out.push({ file: f, family: familyFromFile(f), data: new Uint8Array(data) });
+      }
+      return out;
+    }
     const dir = fontsDir();
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir).filter((f) => FONT_EXT.test(f)).sort()
@@ -873,8 +917,19 @@ function createBackend(host, { session } = {}) {
   handle('fonts:add', async () => {
     const picked = await host.pickFiles({ accept: '.ttf,.otf,.woff,.woff2,font/*', multiple: true });
     if (!picked.length) return [];
-    fs.mkdirSync(fontsDir(), { recursive: true });
     const added = [];
+    if (host.mediaStore) {
+      for (const f of picked) {
+        const name = path.basename(f.name);
+        if (!FONT_EXT.test(name)) continue;
+        if (f.data.length > MAX_FONT_BYTES) throw new Error(`Файл слишком большой: ${name}`);
+        await host.mediaStore.write(`fonts/${name}`, new Uint8Array(f.data));
+        added.push(name);
+      }
+      if (!added.length) throw new Error('Выберите файл шрифта (.ttf, .otf, .woff, .woff2).');
+      return added;
+    }
+    fs.mkdirSync(fontsDir(), { recursive: true });
     for (const f of picked) {
       const name = path.basename(f.name);
       if (!FONT_EXT.test(name)) continue;
@@ -885,10 +940,15 @@ function createBackend(host, { session } = {}) {
     if (!added.length) throw new Error('Выберите файл шрифта (.ttf, .otf, .woff, .woff2).');
     return added;
   });
-  handle('fonts:remove', (file) => {
+  handle('fonts:remove', async (file) => {
     const name = path.basename(String(file));
+    if (!FONT_EXT.test(name)) return true;
+    if (host.mediaStore) {
+      await host.mediaStore.remove(`fonts/${name}`);
+      return true;
+    }
     const target = path.join(fontsDir(), name);
-    if (FONT_EXT.test(name) && fs.existsSync(target)) fs.unlinkSync(target);
+    if (fs.existsSync(target)) fs.unlinkSync(target);
     return true;
   });
 
@@ -897,26 +957,53 @@ function createBackend(host, { session } = {}) {
     if (!SOUND_SLOTS.includes(slot)) throw new Error('Неизвестный вариант звука.');
     return path.join(userSoundsDir(), ...slot.split('/'));
   }
-  handle('sounds:list', () => {
+  handle('sounds:list', async () => {
     const out = {};
+    if (host.mediaStore) {
+      for (const slot of SOUND_SLOTS) {
+        out[slot] = (await host.mediaStore.list(`sounds/${slot}`)).filter((f) => AUDIO_EXT.test(f)).sort();
+      }
+      return out;
+    }
     for (const slot of SOUND_SLOTS) {
       const dir = slotDir(slot);
       out[slot] = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => AUDIO_EXT.test(f)).sort() : [];
     }
     return out;
   });
-  handle('sounds:read', (slot, file) => {
+  handle('sounds:read', async (slot, file) => {
+    if (!SOUND_SLOTS.includes(slot)) throw new Error('Неизвестный вариант звука.');
     const name = path.basename(String(file));
     if (!AUDIO_EXT.test(name)) throw new Error('Это не звуковой файл.');
+    if (host.mediaStore) {
+      const data = await host.mediaStore.read(`sounds/${slot}/${name}`);
+      if (!data) throw new Error('Файл звука не найден.');
+      return new Uint8Array(data);
+    }
     return new Uint8Array(fs.readFileSync(path.join(slotDir(slot), name)));
   });
   handle('sounds:add', async (slot) => {
-    const dir = slotDir(slot);
+    if (!SOUND_SLOTS.includes(slot)) throw new Error('Неизвестный вариант звука.');
     const picked = await host.pickFiles({ accept: '.wav,.mp3,.ogg,.m4a,.aac,audio/*', multiple: true });
     if (!picked.length) return [];
-    fs.mkdirSync(dir, { recursive: true });
     const limit = slot.startsWith('ambient/') ? 60 : 10;
     const added = [];
+    if (host.mediaStore) {
+      const existing = new Set(await host.mediaStore.list(`sounds/${slot}`));
+      for (const f of picked) {
+        const base = path.basename(f.name);
+        if (!AUDIO_EXT.test(base)) continue;
+        if (f.data.length > limit * 1024 * 1024) throw new Error(`Файл слишком большой (больше ${limit} МБ): ${base}`);
+        let name = base;
+        for (let i = 2; existing.has(name); i += 1) name = base.replace(/(\.[^.]+)$/, ` ${i}$1`);
+        await host.mediaStore.write(`sounds/${slot}/${name}`, new Uint8Array(f.data));
+        existing.add(name);
+        added.push(name);
+      }
+      return added;
+    }
+    const dir = slotDir(slot);
+    fs.mkdirSync(dir, { recursive: true });
     for (const f of picked) {
       const base = path.basename(f.name);
       if (!AUDIO_EXT.test(base)) continue;
@@ -928,10 +1015,16 @@ function createBackend(host, { session } = {}) {
     }
     return added;
   });
-  handle('sounds:remove', (slot, file) => {
+  handle('sounds:remove', async (slot, file) => {
+    if (!SOUND_SLOTS.includes(slot)) throw new Error('Неизвестный вариант звука.');
     const name = path.basename(String(file));
+    if (!AUDIO_EXT.test(name)) return true;
+    if (host.mediaStore) {
+      await host.mediaStore.remove(`sounds/${slot}/${name}`);
+      return true;
+    }
     const target = path.join(slotDir(slot), name);
-    if (AUDIO_EXT.test(name) && fs.existsSync(target)) fs.unlinkSync(target);
+    if (fs.existsSync(target)) fs.unlinkSync(target);
     return true;
   });
   handle('sounds:openFolder', () => { throw new Error('На телефоне свои звуки добавляют кнопкой «Добавить» у нужного варианта.'); });
@@ -1032,14 +1125,18 @@ function createBackend(host, { session } = {}) {
     host.openUrl(u);
     return true;
   });
-  handle('project:current', () => (currentDir ? project.openProject(currentDir) : null));
+  handle('project:current', async () => {
+    if (!currentDir) return null;
+    if (typeof fs.hydratePrefix === 'function') await fs.hydratePrefix(currentDir);
+    return project.openProject(currentDir);
+  });
   handle('app:popupMenu', (x, y) => { if (host.popupMenu) host.popupMenu(x, y); return true; });
 
   // ----- проверка текста (LanguageTool) -----
   function withCheckFlags(cfg) {
     const hasCustomServer = !!String(cfg.server || '').trim();
     const mode = cfg.mode === 'online' ? 'online' : (cfg.mode === 'offline' ? 'offline' : (!hasCustomServer && !cfg.consent ? 'offline' : 'online'));
-    return { ...cfg, mode, offlineAvailable: true };
+    return { ...cfg, mode, offlineAvailable: true, offlineSpell: false };
   }
   handle('check:getConfig', () => withCheckFlags(loadCheck()));
   handle('check:setConfig', (patch) => {
@@ -1230,6 +1327,11 @@ function createBackend(host, { session } = {}) {
     listRecents: () => call('recents:list'),
     removeRecent: (p) => call('recents:remove', p),
     createProject: (name, mode) => call('project:create', name, mode),
+    createSampleProject: () => call('project:createSample'),
+    listConflicts: () => call('conflicts:list'),
+    readConflict: (name) => call('conflicts:read', name),
+    deleteConflict: (name) => call('conflicts:delete', name),
+    restoreConflict: (name) => call('conflicts:restore', name),
     setProjectMode: (mode) => call('project:setMode', mode),
     setGoalUnit: (unit) => call('project:setGoalUnit', unit),
     setCharLimit: (limit) => call('project:setCharLimit', limit),

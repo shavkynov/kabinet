@@ -14,6 +14,7 @@ const STREAK_WEEKDAYS = [
 let streakCache = null;
 let streakHitTimer = null;
 const wordTracker = createWordTracker();
+let challengeWordTracker = createWordTracker();
 let challengeSession = null;
 let challengeTimer = null;
 let challengePrevFocus = false;
@@ -112,14 +113,9 @@ function isChallengeActive() {
 }
 
 function refreshStreakBadge() {
-  const btn = $('#barStreak');
-  const num = $('#barStreakNum');
-  if (!btn || !num) return;
   const summary = computeStreak(readStreakState());
   const n = (v) => v.toLocaleString(LOCALE);
-  num.textContent = n(summary.current);
-  btn.classList.toggle('met', summary.metToday);
-  btn.title = t(
+  const title = t(
     'Серия: {0} {1} · Сегодня {2} из {3} слов',
     n(summary.current),
     streakDaysForm(summary.current),
@@ -127,8 +123,17 @@ function refreshStreakBadge() {
     n(summary.goal),
   );
   const pop = $('#streakPop');
-  btn.setAttribute('aria-expanded', pop && !pop.hidden ? 'true' : 'false');
-  if (pop && !pop.hidden) renderStreakPop(summary);
+  const open = !!(pop && !pop.hidden);
+  for (const [btnSel, numSel] of [['#barStreak', '#barStreakNum'], ['#startStreak', '#startStreakNum']]) {
+    const btn = $(btnSel);
+    const num = $(numSel);
+    if (!btn || !num) continue;
+    num.textContent = n(summary.current);
+    btn.classList.toggle('met', summary.metToday);
+    btn.title = title;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  if (open) renderStreakPop(summary);
 }
 
 function renderStreakPop(precomputed) {
@@ -196,22 +201,34 @@ function renderStreakPop(precomputed) {
   }
 }
 
-function openStreakPop() {
-  if (!project || isChallengeActive()) return;
+function openStreakPop(anchor) {
+  if (isChallengeActive()) return;
   if (typeof closeGoalPop === 'function') closeGoalPop();
   if (typeof closeProjPop === 'function') closeProjPop();
   const pop = $('#streakPop');
   renderStreakPop();
   pop.hidden = false;
-  $('#barStreak').classList.add('on');
-  $('#barStreak').setAttribute('aria-expanded', 'true');
-  if (!document.body.classList.contains('m-narrow')) {
-    const r = $('#barStreak').getBoundingClientRect();
+  const btn = anchor || (project ? $('#barStreak') : $('#startStreak'));
+  if (btn) {
+    btn.classList.add('on');
+    btn.setAttribute('aria-expanded', 'true');
+  }
+  if (!document.body.classList.contains('m-narrow') && btn) {
+    const r = btn.getBoundingClientRect();
     const w = pop.offsetWidth || 320;
+    const h = pop.offsetHeight || 360;
     pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
-    pop.style.bottom = `${Math.max(8, window.innerHeight - r.top + 8)}px`;
+    const above = window.innerHeight - r.top + 8;
+    if (r.top >= h + 16) {
+      pop.style.top = '';
+      pop.style.bottom = `${Math.max(8, above)}px`;
+    } else {
+      pop.style.bottom = '';
+      pop.style.top = `${Math.max(8, Math.min(r.bottom + 8, window.innerHeight - h - 8))}px`;
+    }
   } else {
     pop.style.left = '';
+    pop.style.top = '';
     pop.style.bottom = '';
   }
 }
@@ -220,9 +237,12 @@ function closeStreakPop() {
   const pop = $('#streakPop');
   if (!pop || pop.hidden) return;
   pop.hidden = true;
-  if ($('#barStreak')) {
-    $('#barStreak').classList.remove('on');
-    $('#barStreak').setAttribute('aria-expanded', 'false');
+  for (const sel of ['#barStreak', '#startStreak']) {
+    const btn = $(sel);
+    if (btn) {
+      btn.classList.remove('on');
+      btn.setAttribute('aria-expanded', 'false');
+    }
   }
 }
 
@@ -244,6 +264,9 @@ function commitStreakGoalInput() {
 function onManualEditorInput({ docKey = '', before = 0, after = 0, delta = 0, inserted = false, isNonTyped = false, isHistory = false, fromPane2 = false }) {
   const now = new Date();
   const credit = trackDocDelta(wordTracker, writingDay(now), docKey, before, after, { isNonTyped, isHistory });
+  const chCredit = (challengeSession && !challengeFinishing)
+    ? trackDocDelta(challengeWordTracker, 'challenge', docKey, before, after, { isNonTyped, isHistory })
+    : 0;
   if (isNonTyped || isHistory) return;
   if (credit > 0) {
     const { state, reachedTodayNow } = recordTypedWords(readStreakState(), credit, now);
@@ -268,7 +291,7 @@ function onManualEditorInput({ docKey = '', before = 0, after = 0, delta = 0, in
     }
   }
   if (challengeSession && !challengeFinishing) {
-    const events = challengeOnInput(challengeSession, { wordDelta: delta, inserted }, Date.now());
+    const events = challengeOnInput(challengeSession, { wordDelta: chCredit, inserted }, Date.now());
     handleChallengeEvents(events);
     renderChallengeHud();
     if (events.includes('won') || events.includes('failed')) finishChallenge();
@@ -551,6 +574,7 @@ async function startSelectedChallenge() {
 
   challengePrevFocus = document.body.classList.contains('focus-mode');
   const presetId = challengePresetByKind[challengeKind] || CHALLENGES[challengeKind].defaultPreset;
+  challengeWordTracker = createWordTracker();
   challengeSession = createSession(challengeKind, presetId);
   challengeFinishing = false;
 
@@ -695,9 +719,15 @@ function wireStreakChallenge() {
   refreshStreakBadge();
 
   $('#barStreak').addEventListener('click', () => {
-    if ($('#streakPop').hidden) openStreakPop();
+    if ($('#streakPop').hidden) openStreakPop($('#barStreak'));
     else closeStreakPop();
   });
+  if ($('#startStreak')) {
+    $('#startStreak').addEventListener('click', () => {
+      if ($('#streakPop').hidden) openStreakPop($('#startStreak'));
+      else closeStreakPop();
+    });
+  }
 
   $('#stGoalPresets').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-goal]');
@@ -740,7 +770,7 @@ function wireStreakChallenge() {
   document.addEventListener('mousedown', (e) => {
     const pop = $('#streakPop');
     if (!pop || pop.hidden) return;
-    if (e.target.closest('#streakPop') || e.target.closest('#barStreak')) return;
+    if (e.target.closest('#streakPop') || e.target.closest('#barStreak') || e.target.closest('#startStreak')) return;
     closeStreakPop();
   });
 
@@ -784,7 +814,15 @@ function wireStreakChallenge() {
     openChallengeDialog();
   });
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tickChallenge(); });
+  document.addEventListener('visibilitychange', () => {
+    const isMob = (api && api.platform === 'android') || document.body.classList.contains('mob');
+    if (document.hidden) {
+      if (isMob && challengeSession) challengeSuspendBg(challengeSession, Date.now());
+    } else {
+      if (challengeSession) challengeResumeBg(challengeSession, Date.now());
+      tickChallenge();
+    }
+  });
   window.addEventListener('focus', tickChallenge);
   window.addEventListener('resize', layoutChallengeHud);
   if (typeof ResizeObserver === 'function' && $('#paper')) {

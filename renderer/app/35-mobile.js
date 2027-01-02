@@ -208,6 +208,7 @@ function wireMobile() {
   window.kabinetMobile = {
     back: mobileBack,
     enterProject: (proj) => { if (proj) enterProject(proj); },
+    openConflicts: () => { if (typeof openConflictsDialog === 'function') openConflictsDialog(); },
     openSyncProject: async () => {
       if (!(await flush())) return null;
       const proj = await window.kabinetBackend.call('folder:open');

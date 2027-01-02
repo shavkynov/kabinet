@@ -48,6 +48,7 @@ async function renderRecents() {
   const ul = $('#recentList');
   ul.textContent = '';
   $('#noRecent').hidden = items.length > 0;
+  if ($('#btnSampleProject')) $('#btnSampleProject').hidden = items.length > 0;
 
   for (const it of items) {
     const li = document.createElement('li');
@@ -276,6 +277,9 @@ function enterProject(proj) {
     showNothing();
   }
   if (target && target.board) openBoard();
+  if (proj && proj.newerVersion) {
+    setStatus('ok', t('Проект создан в более новой версии Кабинета. Новые поля будут бережно сохранены.'));
+  }
   $('#chapterList').focus();
   layoutGoal();
 }

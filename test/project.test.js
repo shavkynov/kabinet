@@ -764,3 +764,46 @@ test('mergeMeta объединяет пустые поля и комментар
   assert.equal(ch.goal, 1500);
   assert.deepEqual(ch.comments.map((c) => c.id), ['c1', 'c2']);
 });
+
+test('createSampleProject создаёт пример на русском и английском', () => {
+  const { createSampleProject } = require('../src/sample-project');
+  const base = tmp();
+  const ru = createSampleProject(base, { lang: 'ru' });
+  assert.equal(ru.project.chapters.length, 1);
+  assert.equal(ru.project.characters.length, 1);
+  assert.equal(ru.project.places.length, 1);
+  assert.equal(ru.project.notes.length, 1);
+  assert.equal(ru.project.notes[0].group, 'Замысел');
+  const en = createSampleProject(base, { lang: 'en' });
+  assert.equal(en.project.name, 'Welcome to Kabinet');
+  assert.equal(en.project.notes[0].group, 'Plot');
+});
+
+test('прямая совместимость project.json: version > 1 и неизвестные поля сохраняются', () => {
+  const { mergeMeta } = require('../src/meta-merge');
+  const dir = path.join(tmp(), 'Future');
+  const p = project.createProject(dir, 'Future');
+  const chId = p.chapters[0].id;
+  const metaFile = path.join(dir, 'project.json');
+  const raw = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  raw.version = 2;
+  raw.futureFeature = { ok: true };
+  raw.chapters[0].sceneMood = 'storm';
+  fs.writeFileSync(metaFile, JSON.stringify(raw, null, 2));
+
+  const opened = project.openProject(dir);
+  assert.equal(opened.newerVersion, true);
+  project.renameChapter(dir, chId, 'Переименована');
+  const after = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+  assert.equal(after.version, 2);
+  assert.deepEqual(after.futureFeature, { ok: true });
+  assert.equal(after.chapters[0].sceneMood, 'storm');
+
+  const merged = mergeMeta(
+    Buffer.from(JSON.stringify({ app: 'kabinet', version: 1, name: 'P', chapters: [] })),
+    Buffer.from(JSON.stringify({ app: 'kabinet', version: 2, name: 'P', chapters: [], futureExtra: 42 })),
+  );
+  const parsed = JSON.parse(merged.toString('utf8'));
+  assert.equal(parsed.version, 2);
+  assert.equal(parsed.futureExtra, 42);
+});

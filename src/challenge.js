@@ -120,6 +120,7 @@ function createSession(kind, presetIdOrOverrides) {
     failReason: null,
     lastInputAt: null,
     maxIdleMsSeen: 0,
+    bgSuspendedAt: null,
   };
 }
 
@@ -135,6 +136,9 @@ function finishAt(session, status, at, failReason = null) {
 
 function evaluateClock(session, now, events) {
   if (isTerminal(session) || session.status === 'waiting') return;
+  if (session.bgSuspendedAt !== null) {
+    now = Math.min(now, session.bgSuspendedAt);
+  }
 
   if (session.status === 'paused') {
     const bankLeft = Math.max(0, session.pauseBankMs - session.pauseUsedBeforeMs);
@@ -251,8 +255,8 @@ function onInput(session, input = {}, now = Date.now()) {
     events.push('resumed');
   }
 
-  if (wordDelta !== 0) {
-    session.words = Math.max(0, session.words + wordDelta);
+  if (wordDelta > 0) {
+    session.words += wordDelta;
   }
   if (inserted && session.status === 'running') {
     if (session.lastInputAt !== null) {
@@ -332,8 +336,33 @@ function exitSession(session, now = Date.now()) {
   return events;
 }
 
+function suspendForBackground(session, now = Date.now()) {
+  const events = [];
+  if (!session || session.kind !== 'marathon' || isTerminal(session)) return events;
+  if (session.bgSuspendedAt !== null) return events;
+  evaluateClock(session, now, events);
+  if (!isTerminal(session) && session.status === 'running') {
+    session.bgSuspendedAt = now;
+  }
+  return events;
+}
+
+function resumeFromBackground(session, now = Date.now()) {
+  const events = [];
+  if (!session || session.bgSuspendedAt === null) return events;
+  const hiddenMs = Math.max(0, now - session.bgSuspendedAt);
+  session.bgSuspendedAt = null;
+  if (!isTerminal(session) && session.status === 'running') {
+    if (session.phaseStartedAt !== null) session.phaseStartedAt += hiddenMs;
+    if (session.lastInputAt !== null) session.lastInputAt += hiddenMs;
+  }
+  evaluateClock(session, now, events);
+  return events;
+}
+
 function snapshot(session, now = Date.now()) {
-  const effNow = isTerminal(session) && session.endedAt ? session.endedAt : now;
+  const baseNow = session.bgSuspendedAt !== null ? Math.min(now, session.bgSuspendedAt) : now;
+  const effNow = isTerminal(session) && session.endedAt ? session.endedAt : baseNow;
   const activePause = session.status === 'paused' && session.pauseStartedAt !== null
     ? Math.max(0, effNow - session.pauseStartedAt) : 0;
   const pauseUsedMs = Math.min(session.pauseBankMs, session.pauseUsedBeforeMs + activePause);
@@ -422,6 +451,8 @@ module.exports = {
   togglePause,
   skipBreak,
   tick,
+  suspendForBackground,
+  resumeFromBackground,
   exitSession,
   snapshot,
 };

@@ -76,6 +76,97 @@ function toBase64(u8) {
   return btoa(s);
 }
 
+function fromBase64(b64) {
+  const bin = atob(String(b64 || '').replace(/\s+/g, ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function createNativeMediaStore() {
+  const mediaPath = (rel) => `kabinet_media/${String(rel).replace(/^\/+/, '')}`;
+  return {
+    async list(relDir) {
+      try {
+        const res = await Filesystem.readdir({ path: mediaPath(relDir), directory: Directory.Data });
+        return (res.files || []).map((e) => (typeof e === 'string' ? e : e.name)).filter(Boolean).sort();
+      } catch {
+        return [];
+      }
+    },
+    async read(relPath) {
+      try {
+        const res = await Filesystem.readFile({ path: mediaPath(relPath), directory: Directory.Data });
+        return fromBase64(res.data);
+      } catch {
+        return null;
+      }
+    },
+    async write(relPath, bytes) {
+      await Filesystem.writeFile({
+        path: mediaPath(relPath),
+        data: toBase64(new Uint8Array(bytes)),
+        directory: Directory.Data,
+        recursive: true,
+      });
+    },
+    async remove(relPath) {
+      await Filesystem.deleteFile({ path: mediaPath(relPath), directory: Directory.Data }).catch(() => {});
+    },
+  };
+}
+
+function createNativeBlobStore() {
+  const blobPath = (posixPath) => `kabinet_blobs/${String(posixPath).split('/').filter(Boolean).map(encodeURIComponent).join('/')}`;
+  return {
+    async read(posixPath) {
+      try {
+        const res = await Filesystem.readFile({ path: blobPath(posixPath), directory: Directory.Data });
+        return fromBase64(res.data);
+      } catch {
+        return null;
+      }
+    },
+    async write(posixPath, bytes) {
+      await Filesystem.writeFile({
+        path: blobPath(posixPath),
+        data: toBase64(new Uint8Array(bytes)),
+        directory: Directory.Data,
+        recursive: true,
+      });
+    },
+    async remove(posixPath) {
+      await Filesystem.deleteFile({ path: blobPath(posixPath), directory: Directory.Data }).catch(() => {});
+    },
+  };
+}
+
+async function migrateAppMedia(mediaStore) {
+  let migrated = false;
+  const moveDir = async (srcDir, dstPrefix) => {
+    if (!fs.existsSync(srcDir)) return;
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      const full = `${srcDir}/${entry.name}`;
+      const dst = `${dstPrefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await moveDir(full, dst);
+        continue;
+      }
+      try {
+        const bytes = new Uint8Array(fs.readFileSync(full));
+        await mediaStore.write(dst, bytes);
+        fs.unlinkSync(full);
+        migrated = true;
+      } catch (e) {
+        console.error('app media migrate failed:', full, e);
+      }
+    }
+  };
+  await moveDir('/Кабинет/_app/fonts', 'fonts');
+  await moveDir('/Кабинет/_app/sounds', 'sounds');
+  if (migrated) await fs.flush();
+}
+
 async function deliver({ name, mime, data }) {
   const safe = String(name).replace(/[\\/:*?"<>|]/g, '-');
   if (native) {
@@ -103,6 +194,7 @@ const host = {
   choose: chooseBox,
   pickFiles,
   deliver,
+  mediaStore: native ? createNativeMediaStore() : null,
   openUrl: (url) => { if (native) Browser.open({ url }); else window.open(url, '_blank'); },
   zip: (entries) => {
     const o = {};
@@ -304,6 +396,10 @@ function wireContextMenu(be) {
 }
 
 async function openConflictsMenu(be) {
+  if (typeof window !== 'undefined' && window.kabinetMobile && typeof window.kabinetMobile.openConflicts === 'function') {
+    await window.kabinetMobile.openConflicts();
+    return;
+  }
   const files = await be.call('conflicts:list');
   if (!files || !files.length) {
     toast(i18n.t('В папке «Конфликты» пока пусто.'));
@@ -338,6 +434,7 @@ function showFatal(err) {
     let persistent = true;
     let loadErr = null;
     try {
+      if (native && typeof fs.setBlobStore === 'function') fs.setBlobStore(createNativeBlobStore());
       fs.setStore(store);
       await fs.loadAll();
     } catch (e) {
@@ -345,6 +442,9 @@ function showFatal(err) {
       persistent = false;
       fs.setStore(null);
       console.error('storage unavailable:', e);
+    }
+    if (persistent && host.mediaStore) {
+      try { await migrateAppMedia(host.mediaStore); } catch (e) { console.error('media migration:', e); }
     }
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch { /* не критично */ }
 

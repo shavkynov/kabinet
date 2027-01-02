@@ -6,6 +6,11 @@
 const dict = require('./dict');
 
 const LISTS = ['chapters', 'characters', 'places', 'items', 'notes'];
+const KNOWN_TOP_KEYS = new Set([
+  'app', 'version', 'name', 'mode', 'chapters', 'characters', 'places', 'items', 'notes', 'trash',
+  'templates', 'projectGoal', 'analysisSkip', 'words', 'customIcons', 'noteGroups', 'deadline',
+  'defaultGoal', 'goalUnit', 'charLimit',
+]);
 
 function parse(bytes) {
   try {
@@ -122,6 +127,18 @@ function mergeMeta(localBytes, remoteBytes) {
     }
     if (mergedIcons.length > baseIcons.length || (!Array.isArray(local.customIcons) && mergedIcons.length > 0)) {
       out.customIcons = mergedIcons;
+      changed = true;
+    }
+  }
+
+  // Прямая совместимость формата 1.x+: более высокая version и незнакомые верхнеуровневые поля с другого устройства не теряются.
+  if (typeof remote.version === 'number' && Number.isInteger(remote.version) && remote.version > (typeof local.version === 'number' ? local.version : 1)) {
+    out.version = remote.version;
+    changed = true;
+  }
+  for (const [k, val] of Object.entries(remote)) {
+    if (!KNOWN_TOP_KEYS.has(k) && !Object.hasOwn(out, k)) {
+      out[k] = val;
       changed = true;
     }
   }

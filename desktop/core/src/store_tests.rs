@@ -469,4 +469,56 @@ mod meta_copy_collision_tests {
         assert_eq!(v6["notes"][0]["group"], Value::Null);
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn conflicts_sample_and_forward_compat_roundtrip() {
+        let base = std::env::temp_dir().join(format!("kab-v1-compat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, proj) = create_sample_project(&base, false).unwrap();
+        assert_eq!(proj["chapters"].as_array().unwrap().len(), 1);
+        assert_eq!(proj["characters"].as_array().unwrap().len(), 1);
+        assert_eq!(proj["places"].as_array().unwrap().len(), 1);
+        assert_eq!(proj["notes"].as_array().unwrap().len(), 1);
+
+        // конфликты: list, read, restore, delete, защита от ../
+        let cdir = dir.join("Конфликты");
+        std::fs::create_dir_all(&cdir).unwrap();
+        std::fs::write(cdir.join("2026-12-31 Глава 1.md"), "Текст конфликта").unwrap();
+        assert_eq!(conflicts_list(&dir).unwrap(), vec!["2026-12-31 Глава 1.md".to_string()]);
+        assert!(conflicts_read(&dir, "../evil.md").is_err());
+        let rd = conflicts_read(&dir, "2026-12-31 Глава 1.md").unwrap();
+        assert_eq!(rd["text"], json!("Текст конфликта"));
+        assert_eq!(rd["isMarkdown"], json!(true));
+        let restored = conflicts_restore(&dir, "2026-12-31 Глава 1.md").unwrap();
+        assert_eq!(restored["kind"], json!("chapter"));
+        assert_eq!(restored["project"]["chapters"].as_array().unwrap().len(), 2);
+        assert_eq!(conflicts_delete(&dir, "2026-12-31 Глава 1.md").unwrap(), true);
+        assert!(conflicts_list(&dir).unwrap().is_empty());
+
+        // прямая совместимость version > 1 и неизвестных полей
+        let ch_id = proj["chapters"][0]["id"].as_str().unwrap().to_string();
+        let meta_path = dir.join("project.json");
+        let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(&meta_path).unwrap()).unwrap();
+        raw["version"] = json!(2);
+        raw["futureFeature"] = json!({ "enabled": true });
+        raw["chapters"][0]["sceneMood"] = json!("storm");
+        std::fs::write(&meta_path, serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+
+        let opened = open_project(&dir).unwrap();
+        assert_eq!(opened["newerVersion"], json!(true));
+        rename_chapter(&dir, &ch_id, "Обновлённая сцена").unwrap();
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&meta_path).unwrap()).unwrap();
+        assert_eq!(after["version"], json!(2));
+        assert_eq!(after["futureFeature"], json!({ "enabled": true }));
+        assert_eq!(after["chapters"][0]["sceneMood"], json!("storm"));
+
+        let merged = crate::foldersync::merge_meta(
+            br#"{"app":"kabinet","version":1,"name":"P","chapters":[]}"#,
+            br#"{"app":"kabinet","version":2,"name":"P","chapters":[],"futureTop":99}"#,
+        ).unwrap();
+        let mv: Value = serde_json::from_slice(&merged).unwrap();
+        assert_eq!(mv["version"], json!(2));
+        assert_eq!(mv["futureTop"], json!(99));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

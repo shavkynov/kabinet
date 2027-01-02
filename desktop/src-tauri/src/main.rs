@@ -18,10 +18,12 @@ use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 
-/// Пароль облака лежит в связке ключей системы; в файле связей остаётся только ссылка «kr:…» / «st:…» / «fs:…».
+/// Пароль облака лежит в связке ключей системы; в файле связей остаётся только ссылка «kr:…» / «st:…» / «mem:…».
 struct KeyringSecret {
     #[cfg(not(any(windows, target_os = "macos")))]
     data_dir: PathBuf,
+    #[cfg(not(any(windows, target_os = "macos")))]
+    mem: Mutex<std::collections::HashMap<String, String>>,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -31,7 +33,9 @@ impl KeyringSecret {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 impl KeyringSecret {
-    fn new(data_dir: &Path) -> Self { Self { data_dir: data_dir.to_path_buf() } }
+    fn new(data_dir: &Path) -> Self {
+        Self { data_dir: data_dir.to_path_buf(), mem: Mutex::new(std::collections::HashMap::new()) }
+    }
 
     fn key_hash(key: &str) -> String {
         kabinet_core::foldersync::hash_bytes(key.as_bytes())
@@ -98,45 +102,48 @@ impl Secret for KeyringSecret {
 #[cfg(not(any(windows, target_os = "macos")))]
 impl Secret for KeyringSecret {
     fn seal(&self, key: &str, pass: &str) -> Result<String, String> {
+        let hash = Self::key_hash(key);
         if Self::secret_tool_store(key, pass).is_ok() {
+            if let Ok(mut g) = self.mem.lock() { g.remove(&hash); }
+            if let Some(file) = self.secret_file(&hash) { let _ = std::fs::remove_file(file); }
             return Ok(format!("st:{}", key));
         }
-        // Резервное локальное хранилище с правами 0600 для окружений без Secret Service / libsecret.
-        use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let hash = Self::key_hash(key);
-        let dir = self.data_dir.join("secrets");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку данных входа: {}", e))?;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        let file = dir.join(&hash);
-        let tmp = dir.join(format!("{}.tmp", hash));
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| format!("Не удалось сохранить данные входа: {}", e))?;
-        f.write_all(pass.as_bytes()).map_err(|e| format!("Не удалось сохранить данные входа: {}", e))?;
-        let _ = f.sync_all();
-        drop(f);
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-        std::fs::rename(&tmp, &file).map_err(|e| format!("Не удалось сохранить данные входа: {}", e))?;
-        Ok(format!("fs:{}", hash))
+        // Если системная связка ключей (secret-tool / libsecret) недоступна, не пишем токен на диск
+        // в открытом виде — храним только в памяти текущего процесса до закрытия программы.
+        self.mem.lock().map_err(|_| "Внутренняя ошибка хранилища.".to_string())?.insert(hash.clone(), pass.to_string());
+        if let Some(file) = self.secret_file(&hash) { let _ = std::fs::remove_file(file); }
+        applog::warn("Связка ключей Linux (secret-tool / libsecret) недоступна: данные входа сохранены только в памяти до закрытия программы.");
+        Ok(format!("mem:{}", hash))
     }
     fn open(&self, key: &str, sealed: &str) -> Result<String, String> {
         if sealed.starts_with("st:") {
             return Self::secret_tool_lookup(key);
         }
+        if let Some(hash) = sealed.strip_prefix("mem:") {
+            if let Ok(g) = self.mem.lock() {
+                if let Some(v) = g.get(hash) { return Ok(v.clone()); }
+            }
+            return Err("Вход действовал только до закрытия программы, так как системная связка ключей Linux (secret-tool) недоступна. Войдите в Яндекс Диск заново.".into());
+        }
         if let Some(hash) = sealed.strip_prefix("fs:") {
+            // Однократная миграция со старого резервного файла (0.44.2): читаем, переносим в связку/память и стираем файл с диска.
+            if let Ok(g) = self.mem.lock() {
+                if let Some(v) = g.get(hash) { return Ok(v.clone()); }
+            }
             let file = self.secret_file(hash).ok_or_else(|| "Неверная ссылка на данные входа.".to_string())?;
-            return std::fs::read_to_string(file).map_err(|_| "Пароль не найден в защищённом хранилище.".to_string());
+            let val = std::fs::read_to_string(&file).map_err(|_| "Пароль не найден в защищённом хранилище.".to_string())?;
+            let _ = Self::secret_tool_store(key, &val);
+            if let Ok(mut g) = self.mem.lock() { g.insert(hash.to_string(), val.clone()); }
+            let _ = std::fs::remove_file(&file);
+            return Ok(val);
         }
         Err("Пароль не найден в защищённом хранилище.".into())
     }
     fn forget(&self, key: &str) {
         Self::secret_tool_clear(key);
-        if let Some(file) = self.secret_file(&Self::key_hash(key)) {
+        let hash = Self::key_hash(key);
+        if let Ok(mut g) = self.mem.lock() { g.remove(&hash); }
+        if let Some(file) = self.secret_file(&hash) {
             let _ = std::fs::remove_file(file);
         }
     }
@@ -905,6 +912,19 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             store::recents_add(&recents_file(&app)?, &dir.to_string_lossy(), proj["name"].as_str().unwrap_or(""))?;
             Ok(proj)
         }
+        "project:createSample" => {
+            let parent = default_projects_parent(&app)?;
+            let en = LANG_EN.load(std::sync::atomic::Ordering::SeqCst);
+            let (dir, proj) = store::create_sample_project(&parent, en)?;
+            push_then_switch(&dav, None).await;
+            set_current(&state, Some(dir.clone()));
+            store::recents_add(&recents_file(&app)?, &dir.to_string_lossy(), proj["name"].as_str().unwrap_or(""))?;
+            Ok(proj)
+        }
+        "conflicts:list" => Ok(json!(store::conflicts_list(&current_dir(&state)?)?)),
+        "conflicts:read" => store::conflicts_read(&current_dir(&state)?, &arg_str(a, 0)?),
+        "conflicts:delete" => Ok(json!(store::conflicts_delete(&current_dir(&state)?, &arg_str(a, 0)?)?)),
+        "conflicts:restore" => store::conflicts_restore(&current_dir(&state)?, &arg_str(a, 0)?),
         "project:openDialog" => {
             let start = default_projects_parent(&app).ok();
             let Some(dir) = pick_folder("Открыть проект: выберите папку, в которой лежит project.json", start.as_deref()).await else { return Ok(Value::Null) };
@@ -1357,5 +1377,32 @@ mod theme_tests {
         assert_eq!(window_theme("system"), None);
         assert_eq!(window_theme("lightning"), None);
         assert_eq!(window_theme(""), None);
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn linux_secret_rejects_traversal_and_scrubs_legacy_fs_file() {
+        use super::{KeyringSecret, Secret};
+        let dir = std::env::temp_dir().join(format!("kabinet-sec-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ks = KeyringSecret::new(&dir);
+        assert!(ks.secret_file("../evil").is_none());
+        assert!(ks.secret_file("").is_none());
+        assert!(ks.secret_file("not-hex!").is_none());
+
+        // Проверяем однократную миграцию устаревшего fs:<hash> с удалением открытого файла с диска.
+        let key = "yandex-test-key";
+        let hash = KeyringSecret::key_hash(key);
+        let file = ks.secret_file(&hash).unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "tok-123").unwrap();
+        assert_eq!(ks.open(key, &format!("fs:{}", hash)).unwrap(), "tok-123");
+        assert!(!file.exists(), "открытый файл secrets/<hash> должен быть удалён с диска");
+        // Внутри того же процесса повторное чтение продолжает работать из памяти.
+        assert_eq!(ks.open(key, &format!("fs:{}", hash)).unwrap(), "tok-123");
+        assert_eq!(ks.open(key, &format!("mem:{}", hash)).unwrap(), "tok-123");
+        ks.forget(key);
+        assert!(ks.open(key, &format!("mem:{}", hash)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
