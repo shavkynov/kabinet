@@ -349,6 +349,7 @@ fn mt(ru: &str) -> String {
         "Фоновый эмбиент вкл / выкл" => "Background ambient on / off",
         "Шаблоны карточек…" => "Card templates…",
         "Экспорт проекта…" => "Export project…",
+        "Экспортировать главу…" => "Export chapter…",
         "Язык интерфейса" => "Interface language",
         _ => ru,
     }.to_string()
@@ -378,6 +379,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&it("ui:importFiles", "Импорт глав…", None)?)
         .separator()
         .item(&it("ui:export", "Экспорт проекта…", Some("CmdOrCtrl+E"))?)
+        .item(&it("ui:exportChapter", "Экспортировать главу…", Some("CmdOrCtrl+Shift+E"))?)
         .separator()
         .item(&it("ui:openTemplates", "Шаблоны карточек…", None)?)
         .item(&backups)
@@ -1129,6 +1131,50 @@ async fn dispatch(app: tauri::AppHandle, state: State<'_, AppState>, dav: State<
             let d2 = dir.clone();
             let ext2 = ext.clone();
             let bytes = tauri::async_runtime::spawn_blocking(move || export::build_export(&d2, &ext2, &lang, indent, numbers))
+                .await.map_err(|e| e.to_string())??;
+            store::write_atomic_bytes(&file, &bytes)?;
+            let _ = exporttarget::remember(&data, &dir, &file);
+            reveal(&file);
+            Ok(json!(file.to_string_lossy()))
+        }
+        "chapter:export" => {
+            let dir = current_dir(&state)?;
+            let chapter_id = arg_str(a, 0)?;
+            let opts = a.get(1).cloned().unwrap_or(Value::Null);
+            let indent = opts["indent"].as_bool().unwrap_or(false);
+            let numbers = opts["chapterNumbers"].as_bool() == Some(true);
+            let view = store::open_project(&dir)?;
+            let raw_title = view["chapters"].as_array()
+                .and_then(|arr| arr.iter().find(|c| c["id"].as_str() == Some(chapter_id.as_str())))
+                .and_then(|c| c["title"].as_str())
+                .ok_or_else(|| "Глава не найдена в проекте.".to_string())?
+                .to_string();
+            let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+            let docs = app.path().document_dir().unwrap_or_else(|_| dir.clone());
+            let default = exporttarget::default_chapter_path(&data, &dir, &docs, &raw_title);
+            let dlg_title = if LANG_EN.load(std::sync::atomic::Ordering::SeqCst) { "Export chapter" } else { "Экспорт главы" };
+            let mut dlg = rfd::AsyncFileDialog::new().set_title(dlg_title).set_directory(default.parent().unwrap_or(&docs))
+                .set_file_name(default.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            for (ext, name) in exporttarget::filters(&default) { dlg = dlg.add_filter(name, &[ext]); }
+            let Some(picked) = dlg.save_file().await else { return Ok(Value::Null) };
+            let mut file = picked.path().to_path_buf();
+            let mut ext = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !exporttarget::FORMATS.contains(&ext.as_str()) { ext = "docx".into(); file.set_extension("docx"); }
+            let lang = if LANG_EN.load(std::sync::atomic::Ordering::SeqCst) { "en" } else { "ru" }.to_string();
+            if ext == "pdf" {
+                let (d2, cid2, l2) = (dir.clone(), chapter_id.clone(), lang.clone());
+                let html = tauri::async_runtime::spawn_blocking(move || export::build_chapter_export(&d2, &cid2, "html", &l2, indent, numbers))
+                    .await.map_err(|e| e.to_string())??;
+                let page = export::print_page(&String::from_utf8_lossy(&html));
+                let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Глава".into());
+                let tmp = std::env::temp_dir().join(format!("{} (для печати в PDF).html", stem));
+                store::write_atomic_bytes(&tmp, page.as_bytes())?;
+                let _ = exporttarget::remember(&data, &dir, &file);
+                open_path(&tmp);
+                return Ok(json!(tmp.to_string_lossy()));
+            }
+            let (d2, cid2, ext2) = (dir.clone(), chapter_id.clone(), ext.clone());
+            let bytes = tauri::async_runtime::spawn_blocking(move || export::build_chapter_export(&d2, &cid2, &ext2, &lang, indent, numbers))
                 .await.map_err(|e| e.to_string())??;
             store::write_atomic_bytes(&file, &bytes)?;
             let _ = exporttarget::remember(&data, &dir, &file);

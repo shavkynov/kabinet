@@ -222,6 +222,13 @@ async function renderBoard() {
         openNow();
       }
     });
+    el.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('input, textarea') || el.querySelector('input, textarea')) return;
+      e.preventDefault();
+      showMenu(e.clientX, e.clientY, [
+        { label: 'Экспортировать главу…', onClick: () => exportChapter(c.id) },
+      ]);
+    });
     el.addEventListener('pointerdown', (e) => startBoardDrag(e, el, c, cards, grid));
     grid.append(el);
   });

@@ -41,6 +41,7 @@ function fakeTauri() {
     'project:stats': () => ({ chapters: [{ id: 'aaaaaa', words: 8, chars: 50 }], words: 8, chars: 50 }),
     'cards:index': () => [],
     'project:rename': (name) => { project.name = name; return project; },
+    'chapter:export': (id) => `/tmp/${id}.docx`,
     'project:createSample': () => project,
     'conflicts:list': () => ['2026-12-31 12-00-00 Глава 1 (с другого устройства).md'],
     'conflicts:read': (name) => ({ name, text: 'Текст из конфликтной копии.', isMarkdown: true }),
@@ -263,6 +264,16 @@ function fakeTauri() {
 
   await page.getByText('Глава 1').first().click();
   await page.waitForTimeout(600);
+
+  // правый клик по главе в левом списке: «Экспортировать главу…»
+  await page.locator('#chapterList').getByText('Глава 2').first().click({ button: 'right' });
+  await page.waitForTimeout(250);
+  const chMenuText = await page.locator('.ctx-menu, #ctxMenu, .menu').first().innerText().catch(() => '');
+  ok(/Экспортировать главу…/.test(chMenuText), 'правый клик по главе: пункт «Экспортировать главу…»');
+  await page.locator('.ctx-menu, #ctxMenu, .menu').getByText('Экспортировать главу…').first().click();
+  await page.waitForTimeout(250);
+  ok(await page.evaluate(() => window.__calls.some(([n, a]) => n === 'chapter:export' && a[0] === 'cccccc' && a[1] && a[1].indent === false && a[1].chapterNumbers === false)),
+    'экспорт главы: вызван chapter:export для выбранной главы');
 
   // правый клик по слову: меню Кабинета (русское), а не системное
   const box = await page.locator('.ProseMirror').first().boundingBox();

@@ -1,7 +1,7 @@
 {
   "name": "kabinet-android",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Кабинет для Android (оболочка Capacitor вокруг того же интерфейса)",
   "scripts": {
     "web": "node build.js",

@@ -528,3 +528,21 @@ async function exportProject() {
   }
 }
 
+async function exportChapter(chapterId) {
+  if (!project) return;
+  const id = chapterId
+    || (currentKind === 'chapter' && currentId ? currentId : lastSelected.chapter)
+    || (project.chapters && project.chapters.length === 1 ? project.chapters[0].id : null);
+  if (!id || !project.chapters.some((c) => c.id === id)) {
+    setStatus('ok', t('Откройте главу для экспорта.'));
+    return;
+  }
+  try {
+    await flush();
+    const file = await api.exportChapter(id, { indent: settings.para === 'indent', chapterNumbers: settings.exportNumbers === true });
+    if (file) setStatus('ok', t('Экспорт готов'));
+  } catch (err) {
+    showError(err.message);
+  }
+}
+

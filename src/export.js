@@ -178,4 +178,29 @@ function buildExport(dir, format, lang, opts = {}) {
   throw new Error('Неизвестный формат экспорта.');
 }
 
-module.exports = { buildExport, mdToHtml, mdToText, chapterTitle };
+/**
+ * Собирает одну главу проекта отдельным документом (без титульной страницы книги и оглавления).
+ */
+function buildChapterExport(dir, chapterId, format, lang, opts = {}) {
+  const view = project.openProject(dir);
+  const stories = view.mode === 'stories';
+  const idx = view.chapters.findIndex((c) => c.id === chapterId);
+  if (idx < 0) throw new Error('Глава не найдена в проекте.');
+  const entry = view.chapters[idx];
+  const title = stories ? entry.title : chapterTitle(entry.title, idx, !!opts.chapterNumbers);
+  const text = project.readChapter(dir, entry.id, { track: false }).trim();
+  const chapters = [{ title, text }];
+
+  if (format === 'docx') return buildDocx(title, chapters, { stories, lang, noTitlePage: true });
+  if (format === 'rtf') return buildRtf(title, chapters, { stories, noTitlePage: true });
+  if (format === 'md') return `# ${title}\n\n${text}\n`.replace(/\u00a0/g, ' ');
+  if (format === 'txt') return `${title}\n\n${mdToText(text, { indent: !!opts.indent })}\n`.replace(/\u00a0/g, ' ');
+  if (format === 'html') {
+    const body = `<section class="chapter"><h2 class="title">${escapeHtml(title)}</h2>\n${mdToHtml(text)}</section>`;
+    return `<!doctype html>\n<html lang="${lang === 'en' ? 'en' : 'ru'}"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>` +
+      `<style>${CSS}${opts.indent ? INDENT_CSS : ''}</style></head><body${stories ? ' class="stories"' : ''}>\n${body}\n</body></html>\n`;
+  }
+  throw new Error('Неизвестный формат экспорта.');
+}
+
+module.exports = { buildExport, buildChapterExport, mdToHtml, mdToText, chapterTitle };

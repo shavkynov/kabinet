@@ -144,6 +144,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
     searchProject: (q) => call('project:search', q),
     replaceProject: (f, r, d) => call('project:replace', f, r, d),
     exportProject: (o) => call('project:export', o),
+    exportChapter: (id, o) => call('chapter:export', id, o),
     importFiles: () => call('project:import'),
     projectStats: () => call('project:stats'),
     backupNow: () => call('backup:now'),
@@ -283,7 +284,7 @@ const { createCloseCoordinator } = require('./close-coordinator');
   const MENU = {
     onOpenCheck: 'ui:openCheck', onToggleSpell: 'ui:toggleSpell', onToggleSidebar: 'ui:toggleSidebar', onNewProject: 'ui:newProject',
     onOpenProject: 'ui:openProject', onCloseProject: 'ui:closeProject', onRenameProject: 'ui:renameProject', onToggleTypewriter: 'ui:toggleTypewriter', onToggleParaFocus: 'ui:toggleParaFocus', onToggleMarks: 'ui:toggleMarks',
-    onToggleFocus: 'ui:toggleFocus', onOpenSettings: 'ui:openSettings', onOpenThemes: 'ui:openThemes', onOpenSearch: 'ui:openSearch', onSaveNow: 'ui:saveNow', onOpenBoard: 'ui:openBoard', onOpenStyle: 'ui:openStyle', onOpenChallenge: 'ui:openChallenge', onCheckUpdates: 'ui:checkUpdates', onOpenAbout: 'ui:openAbout', onExport: 'ui:export',
+    onToggleFocus: 'ui:toggleFocus', onOpenSettings: 'ui:openSettings', onOpenThemes: 'ui:openThemes', onOpenSearch: 'ui:openSearch', onSaveNow: 'ui:saveNow', onOpenBoard: 'ui:openBoard', onOpenStyle: 'ui:openStyle', onOpenChallenge: 'ui:openChallenge', onCheckUpdates: 'ui:checkUpdates', onOpenAbout: 'ui:openAbout', onExport: 'ui:export', onExportChapter: 'ui:exportChapter',
     onImportFiles: 'ui:importFiles', onOpenTemplates: 'ui:openTemplates', onBackupNow: 'ui:backupNow', onRestoreBackup: 'ui:restoreBackup', onOpenBackups: 'ui:openBackups', onOpenFeedback: 'ui:feedback',
     onOpenSync: 'ui:openSync', onSyncNow: 'ui:syncNow', onToggleSound: 'ui:toggleSound', onToggleAmbient: 'ui:toggleAmbient',
   };

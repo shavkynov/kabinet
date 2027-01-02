@@ -27,6 +27,15 @@ pub fn default_path(data_dir: &Path, project_dir: &Path, documents: &Path) -> Pa
     folder.join(format!("{}.{}", base_name(project_dir), format))
 }
 
+/// Предлагаемый путь для одной главы: та же папка и формат, что у проекта (по умолчанию DOCX), имя — название главы.
+pub fn default_chapter_path(data_dir: &Path, project_dir: &Path, documents: &Path, chapter_title: &str) -> PathBuf {
+    let proj_default = default_path(data_dir, project_dir, documents);
+    let folder = proj_default.parent().unwrap_or(documents);
+    let ext = proj_default.extension().and_then(|e| e.to_str()).unwrap_or("docx");
+    let stem = crate::syncguard::safe_name(chapter_title);
+    folder.join(format!("{}.{}", stem, ext))
+}
+
 pub fn remember(data_dir: &Path, project_dir: &Path, file: &Path) -> R<()> {
     let format = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     if !file.is_absolute() || !FORMATS.contains(&format.as_str()) { return Err("Неверный путь экспорта.".into()); }
@@ -70,5 +79,20 @@ mod tests {
         assert_eq!(f.len(), 6);
         assert_eq!(filters(Path::new("/a/b.pdf"))[0].0, "pdf");
         assert_eq!(filters(Path::new("/a/b.xyz"))[0].0, "docx");
+    }
+
+    #[test]
+    fn chapter_path_uses_safe_chapter_title_and_remembered_format() {
+        let (data, docs, proj) = (tmpdir("cd"), tmpdir("cdocs"), Path::new("/p/Роман"));
+        assert_eq!(
+            default_chapter_path(&data, proj, &docs, "Глава 2: «Встреча»?"),
+            docs.join("Глава 2- «Встреча»-.docx")
+        );
+        let out = tmpdir("cout");
+        remember(&data, proj, &out.join("x.rtf")).unwrap();
+        assert_eq!(
+            default_chapter_path(&data, proj, &docs, "Глава 2"),
+            out.join("Глава 2.rtf")
+        );
     }
 }

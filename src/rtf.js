@@ -78,13 +78,14 @@ function buildRtf(bookTitle, chapters, opts = {}) {
     + '{\\fonttbl{\\f0\\froman\\fcharset204 Times New Roman;}}\n'
     + '{\\stylesheet{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 Title;}{\\s4 Quote;}}\n'
     + '\\paperw11906\\paperh16838\\margl1134\\margr1134\\margt1134\\margb1134\\f0\\fs28\n';
-  const body = [para('\\s3\\qc\\sb4200\\sa0\\fi0\\b\\fs52', esc(bookTitle))];
-  if (opts.toc) {
+  const body = opts.noTitlePage ? [] : [para('\\s3\\qc\\sb4200\\sa0\\fi0\\b\\fs52', esc(bookTitle))];
+  if (!opts.noTitlePage && opts.toc) {
     body.push(para(`${H1}\\pagebb\\qc`, esc(opts.toc.heading)));
     for (const title of opts.toc.items) body.push(para('\\li709\\fi0\\sl360\\slmult1', esc(title)));
   }
-  chapters.forEach((c) => {
-    body.push(para(`${H1}\\pagebb${opts.stories ? '\\qc' : ''}`, esc(c.title)), mdToRtf(c.text));
+  chapters.forEach((c, idx) => {
+    const pb = (!opts.noTitlePage || idx > 0) ? '\\pagebb' : '';
+    body.push(para(`${H1}${pb}${opts.stories ? '\\qc' : ''}`, esc(c.title)), mdToRtf(c.text));
   });
   return `${head}${body.join('')}}\n`;
 }

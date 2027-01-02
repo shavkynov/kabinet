@@ -159,13 +159,14 @@ const styles = (lang) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
  * opts.stories: названия по центру; opts.toc: заголовок и список «Содержание» после титула (для сборника рассказов).
  */
 function buildDocx(bookTitle, chapters, opts = {}) {
-  const body = [para('Title', [bookTitle])];
-  if (opts.toc) {
+  const body = opts.noTitlePage ? [] : [para('Title', [bookTitle])];
+  if (!opts.noTitlePage && opts.toc) {
     body.push(para('Heading1', [opts.toc.heading], { pageBreak: true, center: true }));
     for (const title of opts.toc.items) body.push(para('ListItem', [title]));
   }
-  chapters.forEach((c) => {
-    body.push(para('Heading1', [c.title], { pageBreak: true, center: !!opts.stories }), mdToBody(c.text));
+  chapters.forEach((c, idx) => {
+    const pageBreak = opts.noTitlePage ? idx > 0 : true;
+    body.push(para('Heading1', [c.title], { pageBreak, center: !!opts.stories }), mdToBody(c.text));
   });
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1701" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>`;

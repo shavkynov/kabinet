@@ -244,4 +244,9 @@ module.exports = {
   'Удалить копию': 'Delete copy',
   'Файлы конфликтов': 'Conflict files',
   'На Android офлайн-проверка ищет повторы слов подряд, непарные скобки и кавычки, лишние пробелы и двойные знаки. Полная проверка орфографии и пунктуации доступна в онлайн-режиме (LanguageTool).': 'On Android, offline check finds consecutive word repeats, unpaired brackets and quotes, extra spaces, and double punctuation. Full spelling and punctuation check is available in online mode (LanguageTool).',
+  'Экспортировать главу…': 'Export chapter…',
+  'Экспортировать рассказ…': 'Export story…',
+  'Экспорт главы': 'Export chapter',
+  'Откройте главу для экспорта.': 'Open a chapter to export.',
+  'Откройте рассказ для экспорта.': 'Open a story to export.',
 };

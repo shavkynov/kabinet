@@ -94,6 +94,7 @@ function init() {
   api.onToggleAmbient(() => toggleAmbient());
   api.onOpenSearch(openSearch);
   api.onExport(() => { if (!(typeof isChallengeActive === 'function' && isChallengeActive())) exportProject(); });
+  if (api.onExportChapter) api.onExportChapter(() => { if (!(typeof isChallengeActive === 'function' && isChallengeActive())) exportChapter(); });
   api.onImportFiles(() => { if (!(typeof isChallengeActive === 'function' && isChallengeActive())) importFiles(); });
   api.onExternalChange(onExternalChange);
   // Windows и Linux: строку меню можно спрятать, тогда вместо неё в окне кнопка «☰» с тем же меню.

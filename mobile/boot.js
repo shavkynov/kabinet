@@ -275,6 +275,7 @@ function buildMenu(be, hw) {
     { label: t('Сохранить сейчас'), run: go('ui:saveNow'), disabled: !has },
     { label: t('Импорт глав…'), run: go('ui:importFiles'), disabled: !has },
     { label: t('Экспорт проекта…'), run: go('ui:export'), disabled: !has },
+    { label: t('Экспортировать главу…'), run: go('ui:exportChapter'), disabled: !has },
     { label: t('Сохранить проект в ZIP'), run: () => be.exportZip().catch((e) => toast(e.message)), disabled: !has },
     { label: t('Шаблоны карточек…'), run: go('ui:openTemplates'), disabled: !has },
     { label: t('Переименовать проект…'), run: go('ui:renameProject'), disabled: !has },
@@ -360,7 +361,7 @@ function buildMenu(be, hw) {
 // ---------- горячие клавиши (как в меню на компьютере; Ctrl, а не ⌘) ----------
 function wireShortcuts(be) {
   const map = {
-    KeyN: ['ui:newProject'], KeyO: ['ui:openProject'], KeyE: ['ui:export'], KeyF: ['ui:openSearch', 'ui:toggleFocus'],
+    KeyN: ['ui:newProject'], KeyO: ['ui:openProject'], KeyE: ['ui:export', 'ui:exportChapter'], KeyF: ['ui:openSearch', 'ui:toggleFocus'],
     Comma: ['ui:openSettings'], Backslash: ['ui:toggleSidebar'], KeyT: [null, 'ui:toggleTypewriter'],
     Digit8: [null, 'ui:toggleMarks'], KeyM: [null, 'ui:toggleSound'], KeyA: [null, 'ui:toggleAmbient'],
     KeyL: [null, 'ui:openCheck'], KeyW: [null, 'ui:closeProject'],

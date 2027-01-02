@@ -298,6 +298,7 @@ function chapterMenu(item, x, y) {
       disabled: item.id === currentId && currentKind === 'chapter',
       onClick: () => openPane2(item.id),
     },
+    { label: 'Экспортировать главу…', onClick: () => exportChapter(item.id) },
     { separator: true },
     ...reorderMenuEntries('chapter', item),
     { separator: true },

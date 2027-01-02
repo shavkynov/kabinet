@@ -26,6 +26,7 @@ const stats = require('../src/stats');
 const exporter = require('../src/export');
 const importer = require('../src/import');
 const { writeFileAtomic } = require('../src/fsutil');
+const { safeName } = require('../src/syncguard');
 const { withTimeout } = require('../src/net-retry');
 const folderSync = require('../src/folder');
 const cloud = require('../src/cloud');
@@ -573,6 +574,27 @@ function createBackend(host, { session } = {}) {
     backup.makeBackup(dir, { root: backupRoot(dir), skipMedia: true });
     const out = project.importChapters(dir, items);
     return { project: out.project, ids: out.ids, skipped };
+  });
+
+  handle('chapter:export', async (chapterId, opts) => {
+    const dir = requireDir();
+    const view = project.openProject(dir);
+    const chap = view.chapters.find((c) => c.id === chapterId);
+    if (!chap) throw new Error(t('Глава не найдена в проекте.'));
+    const exportOpts = { indent: !!(opts && opts.indent), chapterNumbers: !!(opts && opts.chapterNumbers === true) };
+    const fmt = await host.choose({
+      title: t('Экспорт главы'),
+      message: t('Формат файла'),
+      options: EXPORT_FORMATS.map((f) => ({ label: f.label.startsWith('Обычный') || f.label.startsWith('HTML') ? t(f.label) : f.label, value: f.value })),
+      cancel: t('Отмена'),
+    });
+    if (!fmt) return null;
+    const def = EXPORT_FORMATS.find((f) => f.value === fmt);
+    const out = exporter.buildChapterExport(dir, chapterId, fmt, i18n.getLang(), exportOpts);
+    const data = typeof out === 'string' ? new TextEncoder().encode(out) : new Uint8Array(out);
+    const name = `${safeName(chap.title)}.${fmt}`;
+    await host.deliver({ name, mime: def.mime, data });
+    return name;
   });
 
   // Весь проект одним ZIP-файлом: надёжный способ сохранить или перенести работу.
@@ -1368,6 +1390,7 @@ function createBackend(host, { session } = {}) {
     searchProject: (q) => call('project:search', q),
     replaceProject: (find, repl, dry) => call('project:replace', find, repl, dry),
     exportProject: (opts) => call('project:export', opts),
+    exportChapter: (id, opts) => call('chapter:export', id, opts),
     importFiles: () => call('project:import'),
     projectStats: () => call('project:stats'),
     backupNow: () => call('backup:now'),
@@ -1420,6 +1443,7 @@ function createBackend(host, { session } = {}) {
     onCheckUpdates: on('ui:checkUpdates'),
     onOpenAbout: on('ui:openAbout'),
     onExport: on('ui:export'),
+    onExportChapter: on('ui:exportChapter'),
     onImportFiles: on('ui:importFiles'),
     onMenuBar: on('ui:menuBar'),
     popupMenu: (x, y) => call('app:popupMenu', x, y),

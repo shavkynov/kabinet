@@ -348,14 +348,18 @@ fn zip(files: &[(&str, String)]) -> Vec<u8> {
 pub struct Chapter { pub title: String, pub text: String }
 pub struct Toc { pub heading: String, pub items: Vec<String> }
 
-fn build_docx(book: &str, chapters: &[Chapter], stories: bool, lang: &str, toc: Option<&Toc>) -> Vec<u8> {
-    let mut body = vec![docx_para(Some("Title"), &[book.to_string()], Default::default())];
-    if let Some(t) = toc {
-        body.push(docx_para(Some("Heading1"), &[t.heading.clone()], ParaOpts { page_break: true, center: true, ..Default::default() }));
-        for it in &t.items { body.push(docx_para(Some("ListItem"), &[it.clone()], Default::default())); }
+fn build_docx(book: Option<&str>, chapters: &[Chapter], stories: bool, lang: &str, toc: Option<&Toc>) -> Vec<u8> {
+    let mut body = Vec::new();
+    if let Some(title) = book {
+        body.push(docx_para(Some("Title"), &[title.to_string()], Default::default()));
+        if let Some(t) = toc {
+            body.push(docx_para(Some("Heading1"), &[t.heading.clone()], ParaOpts { page_break: true, center: true, ..Default::default() }));
+            for it in &t.items { body.push(docx_para(Some("ListItem"), &[it.clone()], Default::default())); }
+        }
     }
-    for c in chapters {
-        body.push(docx_para(Some("Heading1"), &[c.title.clone()], ParaOpts { page_break: true, center: stories, ..Default::default() }));
+    for (idx, c) in chapters.iter().enumerate() {
+        let page_break = book.is_some() || idx > 0;
+        body.push(docx_para(Some("Heading1"), &[c.title.clone()], ParaOpts { page_break, center: stories, ..Default::default() }));
         body.push(md_to_body(&c.text));
     }
     let doc = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1701\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>", body.join(""));
@@ -427,15 +431,19 @@ fn md_to_rtf(md: &str) -> String {
     out
 }
 
-fn build_rtf(book: &str, chapters: &[Chapter], stories: bool, toc: Option<&Toc>) -> String {
+fn build_rtf(book: Option<&str>, chapters: &[Chapter], stories: bool, toc: Option<&Toc>) -> String {
     let head = "{\\rtf1\\ansi\\ansicpg1251\\deff0\\uc1\n{\\fonttbl{\\f0\\froman\\fcharset204 Times New Roman;}}\n{\\stylesheet{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 Title;}{\\s4 Quote;}}\n\\paperw11906\\paperh16838\\margl1134\\margr1134\\margt1134\\margb1134\\f0\\fs28\n";
-    let mut body = vec![rtf_para("\\s3\\qc\\sb4200\\sa0\\fi0\\b\\fs52", &rtf_esc(book))];
-    if let Some(t) = toc {
-        body.push(rtf_para(&format!("{}\\pagebb\\qc", H1), &rtf_esc(&t.heading)));
-        for it in &t.items { body.push(rtf_para("\\li709\\fi0\\sl360\\slmult1", &rtf_esc(it))); }
+    let mut body = Vec::new();
+    if let Some(title) = book {
+        body.push(rtf_para("\\s3\\qc\\sb4200\\sa0\\fi0\\b\\fs52", &rtf_esc(title)));
+        if let Some(t) = toc {
+            body.push(rtf_para(&format!("{}\\pagebb\\qc", H1), &rtf_esc(&t.heading)));
+            for it in &t.items { body.push(rtf_para("\\li709\\fi0\\sl360\\slmult1", &rtf_esc(it))); }
+        }
     }
-    for c in chapters {
-        body.push(rtf_para(&format!("{}\\pagebb{}", H1, if stories { "\\qc" } else { "" }), &rtf_esc(&c.title)));
+    for (idx, c) in chapters.iter().enumerate() {
+        let pb = if book.is_some() || idx > 0 { "\\pagebb" } else { "" };
+        body.push(rtf_para(&format!("{}{}{}", H1, pb, if stories { "\\qc" } else { "" }), &rtf_esc(&c.title)));
         body.push(md_to_rtf(&c.text));
     }
     format!("{}{}}}\n", head, body.join(""))
@@ -451,7 +459,14 @@ pub fn print_page(html: &str) -> String {
     const HEAD: &str = "<style>@page{size:A4;margin:20mm}@media print{.noprint{display:none}}</style>";
     const NOTE: &str = "<p class=\"noprint\" style=\"font:14px sans-serif;background:#fff6d6;padding:10px 14px;margin:0 0 16px\">В окне печати выберите «Сохранить как PDF». Если оно не открылось, нажмите Ctrl+P (на Mac — ⌘P).</p>";
     const SCRIPT: &str = "<script>addEventListener('load',function(){setTimeout(function(){print()},400)})</script>";
-    html.replacen("</head>", &format!("{}</head>", HEAD), 1).replacen("<body", &format!("<body data-print=\"1\""), 1).replacen("</body>", &format!("{}</body>", SCRIPT), 1).replacen("<h1 class=\"book\">", &format!("{}<h1 class=\"book\">", NOTE), 1)
+    let out = html.replacen("</head>", &format!("{}</head>", HEAD), 1)
+        .replacen("<body", "<body data-print=\"1\"", 1)
+        .replacen("</body>", &format!("{}</body>", SCRIPT), 1);
+    if out.contains("<h1 class=\"book\">") {
+        out.replacen("<h1 class=\"book\">", &format!("{}<h1 class=\"book\">", NOTE), 1)
+    } else {
+        out.replacen("<section class=\"chapter\">", &format!("{}<section class=\"chapter\">", NOTE), 1)
+    }
 }
 
 pub fn build_export(dir: &Path, format: &str, lang: &str, indent: bool, chapter_numbers: bool) -> R<Vec<u8>> {
@@ -473,8 +488,8 @@ pub fn build_export(dir: &Path, format: &str, lang: &str, indent: bool, chapter_
     let toc = if stories && chapters.len() > 1 { Some(Toc { heading: toc_heading.into(), items: chapters.iter().map(|c| c.title.clone()).collect() }) } else { None };
     let nbsp = |s: String| s.replace('\u{a0}', " ");
     Ok(match format {
-        "docx" => build_docx(&name, &chapters, stories, lang, toc.as_ref()),
-        "rtf" => build_rtf(&name, &chapters, stories, toc.as_ref()).into_bytes(),
+        "docx" => build_docx(Some(&name), &chapters, stories, lang, toc.as_ref()),
+        "rtf" => build_rtf(Some(&name), &chapters, stories, toc.as_ref()).into_bytes(),
         "md" => {
             let contents = toc.as_ref().map(|t| format!("## {}\n\n{}\n\n---\n\n", t.heading, t.items.iter().map(|x| format!("- {}", x)).collect::<Vec<_>>().join("\n"))).unwrap_or_default();
             nbsp(format!("# {}\n\n{}{}\n", name, contents, chapters.iter().map(|c| format!("## {}\n\n{}", c.title, c.text)).collect::<Vec<_>>().join("\n\n---\n\n"))).into_bytes()
@@ -489,6 +504,33 @@ pub fn build_export(dir: &Path, format: &str, lang: &str, indent: bool, chapter_
             format!("<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><style>{}{}</style></head><body{}>\n<h1 class=\"book\">{}</h1>\n{}{}\n</body></html>\n",
                 if lang == "en" { "en" } else { "ru" }, escape_html(&name), CSS, if indent { INDENT_CSS } else { "" },
                 if stories { " class=\"stories\"" } else { "" }, escape_html(&name), nav, body).into_bytes()
+        }
+        _ => return Err("Неизвестный формат экспорта.".into()),
+    })
+}
+
+pub fn build_chapter_export(dir: &Path, chapter_id: &str, format: &str, lang: &str, indent: bool, chapter_numbers: bool) -> R<Vec<u8>> {
+    let view = store::open_project(dir)?;
+    let stories = view["mode"].as_str() == Some("stories");
+    let list = view["chapters"].as_array().cloned().unwrap_or_default();
+    let (idx, entry) = list.iter().enumerate()
+        .find(|(_, c)| c["id"].as_str() == Some(chapter_id))
+        .ok_or_else(|| "Глава не найдена в проекте.".to_string())?;
+    let raw_title = entry["title"].as_str().unwrap_or("");
+    let title = if stories || !chapter_numbers { raw_title.to_string() } else { format!("{}. {}", idx + 1, raw_title) };
+    let text = store::read_chapter_untracked(dir, chapter_id)?.trim().to_string();
+    let chapters = [Chapter { title: title.clone(), text: text.clone() }];
+    let nbsp = |s: String| s.replace('\u{a0}', " ");
+    Ok(match format {
+        "docx" => build_docx(None, &chapters, stories, lang, None),
+        "rtf" => build_rtf(None, &chapters, stories, None).into_bytes(),
+        "md" => nbsp(format!("# {}\n\n{}\n", title, text)).into_bytes(),
+        "txt" => nbsp(format!("{}\n\n{}\n", title, md_to_text(&text, indent))).into_bytes(),
+        "html" => {
+            let body = format!("<section class=\"chapter\"><h2 class=\"title\">{}</h2>\n{}</section>", escape_html(&title), md_to_html(&text));
+            format!("<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><style>{}{}</style></head><body{}>\n{}\n</body></html>\n",
+                if lang == "en" { "en" } else { "ru" }, escape_html(&title), CSS, if indent { INDENT_CSS } else { "" },
+                if stories { " class=\"stories\"" } else { "" }, body).into_bytes()
         }
         _ => return Err("Неизвестный формат экспорта.".into()),
     })
@@ -562,6 +604,51 @@ mod tests {
         assert!(build_export(Path::new("/нет"), "pdf", "ru", false, false).is_err());
         let page = print_page("<html><head></head><body class=\"x\"><h1 class=\"book\">К</h1></body></html>");
         assert!(page.contains("@page{size:A4") && page.contains("print()") && page.contains("Сохранить как PDF") && page.contains("<body data-print"));
+    }
+
+    #[test]
+    fn chapter_export_matches_single_chapter_without_book_title() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/novel");
+        let dir = tmpdir("ch-exp").join("p");
+        copy_dir(&base, &dir);
+        let ch2 = "e4798323f5";
+
+        // DOCX: only 2nd chapter, no book Title style, no leading pageBreakBefore
+        let docx = build_chapter_export(&dir, ch2, "docx", "ru", false, false).unwrap();
+        let doc_xml = unzip_part(&docx, "word/document.xml");
+        assert!(doc_xml.contains("Глава &lt;два&gt;"), "title of chapter 2 present");
+        assert!(!doc_xml.contains("Роман «Тест»"), "book title omitted");
+        assert!(!doc_xml.contains("w:val=\"Title\""), "no Title paragraph");
+        assert!(!doc_xml.contains("w:pageBreakBefore"), "no leading page break");
+        assert!(!doc_xml.contains("Глава один"), "chapter 1 omitted");
+
+        // DOCX with chapter_numbers = true -> "2. Глава <два>"
+        let docx_num = build_chapter_export(&dir, ch2, "docx", "ru", false, true).unwrap();
+        let doc_num_xml = unzip_part(&docx_num, "word/document.xml");
+        assert!(doc_num_xml.contains("2. Глава &lt;два&gt;"), "numbered title");
+
+        // RTF: no book title, no \pagebb
+        let rtf = String::from_utf8(build_chapter_export(&dir, ch2, "rtf", "ru", false, false).unwrap()).unwrap();
+        assert!(!rtf.contains("\\pagebb"), "no leading page break in rtf");
+        assert!(rtf.contains("\\u1043?\\u1083?\\u1072?\\u1074?\\u1072? <\\u1076?\\u1074?\\u1072?>"));
+
+        // MD, TXT, HTML
+        let md = String::from_utf8(build_chapter_export(&dir, ch2, "md", "ru", false, false).unwrap()).unwrap();
+        assert!(md.starts_with("# Глава <два>\n\n"));
+        assert!(!md.contains("Глава один"));
+
+        let txt = String::from_utf8(build_chapter_export(&dir, ch2, "txt", "ru", true, false).unwrap()).unwrap();
+        assert!(txt.starts_with("Глава <два>\n\n"));
+        assert!(!txt.contains("Глава один"));
+
+        let html = String::from_utf8(build_chapter_export(&dir, ch2, "html", "ru", false, false).unwrap()).unwrap();
+        assert!(html.contains("<section class=\"chapter\"><h2 class=\"title\">Глава &lt;два&gt;</h2>"));
+        assert!(!html.contains("<h1 class=\"book\">"));
+        let printable = print_page(&html);
+        assert!(printable.contains("Сохранить как PDF") && printable.contains("data-print"));
+
+        // Unknown chapter ID returns Err
+        assert!(build_chapter_export(&dir, "no-such-id", "docx", "ru", false, false).is_err());
     }
 }
 

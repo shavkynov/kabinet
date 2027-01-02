@@ -64,6 +64,12 @@ const host = {
   assert.ok(sent[0].data.length > 200, 'docx не пустой');
   assert.equal(String(Buffer.from(sent[0].data.slice(0, 2))), 'PK');
 
+  host.choose = async () => 'docx';
+  const chName = await api.exportChapter(id, {});
+  assert.equal(chName, 'Глава 1.docx');
+  assert.equal(sent.length, 6);
+  assert.equal(String(Buffer.from(sent[5].data.slice(0, 2))), 'PK');
+
   assert.ok(await api.backupNow() !== undefined);
   const copies = be.listCopies();
   assert.ok(copies.length >= 1, 'копия есть в списке');
