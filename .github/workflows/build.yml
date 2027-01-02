@@ -145,7 +145,8 @@ jobs:
         if: runner.os == 'Linux'
         env:
           KABINET_STYLE_MODEL: ${{ github.workspace }}/desktop/src-tauri/resources/style-models/russian-gsd-ud-2.5-191206.udpipe
-        run: cargo test --locked --manifest-path desktop/core/Cargo.toml --lib style_parser::tests:: -- --ignored
+        run: |
+          cargo test --locked --manifest-path desktop/core/Cargo.toml --lib style_parser::tests:: -- --ignored
       - name: Оболочка компилируется
         run: cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml
 
@@ -196,7 +197,8 @@ jobs:
       - name: Интеграционные тесты живой модели UDPipe (Russian-GSD)
         env:
           KABINET_STYLE_MODEL: ${{ github.workspace }}/desktop/src-tauri/resources/style-models/russian-gsd-ud-2.5-191206.udpipe
-        run: cargo test --locked --manifest-path desktop/core/Cargo.toml --lib style_parser::tests:: -- --ignored
+        run: |
+          cargo test --locked --manifest-path desktop/core/Cargo.toml --lib style_parser::tests:: -- --ignored
 
   build:
     needs: tauri-test
