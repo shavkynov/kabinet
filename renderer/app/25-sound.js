@@ -116,10 +116,12 @@ function wireChips() {
     if (sounds.ctx && sounds.ctx.state === 'running') applyAmbient();
   };
   document.addEventListener('visibilitychange', resumeAmbientOnReturn);
-  window.addEventListener('focus', resumeAmbientOnReturn);
-  window.addEventListener('kabinet:window-focus', (e) => {
-    if (e && e.detail && e.detail.focused) resumeAmbientOnReturn();
-  });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', resumeAmbientOnReturn);
+    window.addEventListener('kabinet:window-focus', (e) => {
+      if (e && e.detail && e.detail.focused) resumeAmbientOnReturn();
+    });
+  }
 }
 
 function toggleFocusMode(force) {
